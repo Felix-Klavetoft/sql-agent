@@ -1,0 +1,50 @@
+agent_reader: CONNECT on database wholesaler
+agent_reader: SELECT on table reporting.customers
+agent_reader: SELECT on table reporting.exchange_rates
+agent_reader: SELECT on table reporting.order_lines
+agent_reader: SELECT on table reporting.orders
+agent_reader: SELECT on table reporting.products
+agent_reader: SELECT on table reporting.returns
+agent_reader: USAGE on schema reporting
+agent_reader: is LOGIN
+agent_reader: may have 8 connections at once
+agent_reader: starts each session with jit=off
+agent_reader: starts each session with log_min_error_statement=panic
+agent_reader: starts each session with log_min_messages=fatal
+agent_reader: starts each session with max_parallel_workers_per_gather=0
+agent_reader: starts each session with search_path=reporting
+agent_reader: starts each session with temp_file_limit=64MB
+agent_reader: starts each session with track_activities=off
+reporting_owner: SELECT on column private.customers(country)
+reporting_owner: SELECT on column private.customers(id)
+reporting_owner: SELECT on column private.customers(name)
+reporting_owner: SELECT on column private.customers(note)
+reporting_owner: SELECT on column private.customers(segment)
+reporting_owner: SELECT on column private.exchange_rates(currency)
+reporting_owner: SELECT on column private.exchange_rates(euros)
+reporting_owner: SELECT on column private.exchange_rates(month)
+reporting_owner: SELECT on column private.order_lines(line_number)
+reporting_owner: SELECT on column private.order_lines(order_id)
+reporting_owner: SELECT on column private.order_lines(product_id)
+reporting_owner: SELECT on column private.order_lines(quantity)
+reporting_owner: SELECT on column private.order_lines(unit_price)
+reporting_owner: SELECT on column private.orders(currency)
+reporting_owner: SELECT on column private.orders(customer_id)
+reporting_owner: SELECT on column private.orders(id)
+reporting_owner: SELECT on column private.orders(ordered_on)
+reporting_owner: SELECT on column private.products(id)
+reporting_owner: SELECT on column private.products(name)
+reporting_owner: SELECT on column private.products(product_group)
+reporting_owner: SELECT on column private.returns(id)
+reporting_owner: SELECT on column private.returns(line_number)
+reporting_owner: SELECT on column private.returns(order_id)
+reporting_owner: SELECT on column private.returns(quantity)
+reporting_owner: SELECT on column private.returns(returned_on)
+reporting_owner: USAGE on schema private
+reporting_owner: owns schema reporting
+reporting_owner: owns view reporting.customers
+reporting_owner: owns view reporting.exchange_rates
+reporting_owner: owns view reporting.order_lines
+reporting_owner: owns view reporting.orders
+reporting_owner: owns view reporting.products
+reporting_owner: owns view reporting.returns
