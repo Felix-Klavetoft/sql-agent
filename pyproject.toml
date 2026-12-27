@@ -1,0 +1,54 @@
+[project]
+name = "sql-agent"
+version = "0.1.0"
+description = "An agent that answers questions about a made-up wholesaler with read-only SQL"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Felix Klavetoft", email = "362084852+Felix-Klavetoft@users.noreply.github.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "fastapi>=0.169.0",
+    "httpx2>=2.18.2",
+    "pglast==8.9",
+    "psycopg[binary]==3.3.11",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+sql-agent = "sql_agent.command:main"
+sql-agent-page = "sql_agent.page_server:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+default-groups = ["agent", "dev"]
+
+[dependency-groups]
+agent = [
+    "claude-agent-sdk==0.2.205",
+]
+dev = [
+    "podman-compose==1.6.0",
+    "pytest==9.2.0",
+]
+
+[tool.pytest]
+testpaths = ["tests"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+extraPaths = [".", "src"]
+reportMissingModuleSource = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["CPY", "D"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/test_*.py" = ["PLR2004", "S101"]
