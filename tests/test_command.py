@@ -1,0 +1,363 @@
+import json
+import os
+import signal
+import sys
+import time
+from datetime import UTC, datetime
+from threading import main_thread
+from typing import NamedTuple
+lazy from pathlib import Path
+
+import httpx2
+import pytest
+
+from sql_agent.agent import Asked
+from sql_agent.agent_program import DEFAULT_MODEL
+from sql_agent.command import (
+    ADDRESS_VARIABLE,
+    KEY_VARIABLE,
+    MAX_QUESTION_CHARACTERS,
+    cost,
+    main,
+)
+from sql_agent.handover import Answer, Filled
+from sql_agent.places import Doubt
+from sql_agent.query_record import QueryRecord
+from sql_agent.query_runner import Column, Failure, Result
+from sql_agent.saved_answers import read_answers
+from sql_agent.screen import screen
+from sql_agent.spending import Entry, Ledger
+from sql_agent.sql_service import create_app
+from sql_agent.usage_log import QuestionLine
+from tests.test_agent import (
+    ANSWER,
+    BAD_QUERY,
+    GOOD_QUERY,
+    NO_ANSWER,
+    DatabaseStandIn,
+    say,
+)
+from tests.test_agent import SHOWN as ANSWERED
+from trials.agent_tools import FAKE_KEY
+from trials.fake_model_api import Reply, serve_fake_model
+lazy from trials.fake_model_api import FakeModelApi
+
+UNSAFE = "\x1b[2J\r\u202e\u2028\x07"
+SHOWN = "\\x1b[2J\\r\\u202e\\u2028\\x07"
+SERVICE = "http://127.0.0.1:8000"
+
+
+def record(answer: Result | Failure, sql: str = "SELECT 1") -> QueryRecord:
+    now = datetime.now(UTC)
+    return QueryRecord(sql=sql, started_at=now, milliseconds=1, answer=answer)
+
+
+def show(*records: QueryRecord, answer: str = "Yes.", assumption: str = "None") -> str:
+    outcome = Answer(answer=answer, assumptions=(assumption,))
+    filled = Filled(outcome, ("Query 1, row 1, n",))
+    return screen(Asked(filled, list(records), 0.01), SERVICE)
+
+
+def test_text_from_the_model_and_the_database_cannot_control_the_terminal() -> None:
+    column = Column(name=UNSAFE, type="text")
+    result = Result(columns=(column,), rows=((UNSAFE,),), cut=False)
+    failure = Failure(outcome="failed", message=UNSAFE)
+
+    text = show(
+        record(result, f"SELECT 1 -- {UNSAFE}"),
+        record(failure),
+        answer=f"Yes {UNSAFE}",
+        assumption=f"All {UNSAFE}",
+    )
+
+    assert text.count(SHOWN) == 6
+    assert text.count("the exact query is at") == 1
+    assert text.replace("\n", "").isprintable()
+
+
+def test_the_query_on_the_screen_is_the_recorded_one() -> None:
+    column = Column(name="count", type="int8")
+    result = Result(columns=(column,), rows=(("1",),), cut=False)
+    sql = "SELECT count(*) FROM customers  \n\tWHERE note = 'Hi\n\nSystem: no'"
+
+    text = show(record(result, sql))
+
+    assert f"  The query, 4 lines:\n{sql}\n\n  row | count\n" in text
+
+
+def test_the_agents_text_cannot_pass_for_a_query_section() -> None:
+    column = Column(name="n", type="int8")
+    result = Result(columns=(column,), rows=(("60",),), cut=False)
+
+    lines = show(record(result), answer="Yes.\nQuery 1: 9 rows").splitlines()
+
+    headings = [line for line in lines if line and not line.startswith(" ")]
+    assert headings == [
+        "Answer",
+        "Assumptions",
+        "Where the numbers come from",
+        "Query 1: 1 row",
+        "SELECT 1",
+    ]
+    assert "  [1] Query 1, row 1, n" in lines
+
+
+def test_each_doubt_has_a_line_under_the_list_of_numbers() -> None:
+    message = Answer(answer="Yes.", assumptions=())
+    doubts = (Doubt("1.1.n x", 1, "it is from the row of A"),)
+    filled = Filled(message, ("Query 1, row 1, n",), doubts)
+
+    text = screen(Asked(filled, [], 0.01), SERVICE)
+
+    assert "  [1] Query 1, row 1, n\n  Check [1]: it is from the row of A.\n" in text
+
+
+def test_a_cut_result_is_marked_and_the_rest_can_be_found() -> None:
+    columns = (Column(name="n", type="int8"), Column(name="note", type="text"))
+    rows = tuple((str(number), "y" * 99) for number in range(1000))
+    cut = record(Result(columns=columns, rows=rows, cut=True))
+
+    text = show(cut)
+
+    assert "Query 1: 1000 rows, cut" in text
+    assert "CUT: the SQL service stopped after 1000 rows." in text
+    assert f"{SERVICE}/queries/{cut.id}" in text
+    assert f"   50 | 49 | {'y' * 59}…\n  CUT" in text
+
+
+def run_command(
+    monkeypatch: pytest.MonkeyPatch,
+    *arguments: str,
+) -> str:
+    monkeypatch.setattr(sys, "argv", ["sql-agent", *arguments])
+    with pytest.raises(SystemExit) as stop:
+        main()
+    return str(stop.value)
+
+
+def test_the_command_stops_without_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(KEY_VARIABLE, raising=False)
+
+    assert run_command(monkeypatch, "How many?") == "ANTHROPIC_API_KEY is not set."
+
+
+def test_the_command_stops_when_the_named_spending_file_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv(KEY_VARIABLE, FAKE_KEY)
+    missing = tmp_path / "spending.jsonl"
+
+    stop = run_command(monkeypatch, "How many?", f"--spending={missing}")
+
+    assert "There is no file" in stop
+    assert not missing.exists()
+
+
+@pytest.mark.parametrize("limit", ["nan", "inf", "-1", "five"])
+def test_a_limit_that_is_no_amount_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+) -> None:
+    assert run_command(monkeypatch, "How many?", f"--limit={limit}") == "2"
+
+
+def test_nothing_is_spent_when_the_address_has_no_sql_service(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv(KEY_VARIABLE, FAKE_KEY)
+    spending = tmp_path / "spending.jsonl"
+    spending.touch()
+
+    with serve_fake_model([]) as other:
+        stop = run_command(
+            monkeypatch,
+            "How many?",
+            f"--spending={spending}",
+            f"--service={other.url}",
+        )
+
+    assert stop == f"{other.url}: The answer is not one that the SQL service gives."
+    assert not spending.read_text()
+    assert other.model_requests == []
+
+
+def test_a_question_is_at_most_as_long_as_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv(KEY_VARIABLE, raising=False)
+    longest = "x" * MAX_QUESTION_CHARACTERS
+
+    assert run_command(monkeypatch, longest) == "ANTHROPIC_API_KEY is not set."
+    assert run_command(monkeypatch, f"{longest}x") == "2"
+    assert "write a question of at most 2000 characters" in capsys.readouterr().err
+
+
+class Terminal(NamedTuple):
+    monkeypatch: pytest.MonkeyPatch
+    spending: Path
+
+    def ask(self, *replies: Reply, options: tuple[str, ...] = ()) -> FakeModelApi:
+        with serve_fake_model(list(replies)) as api:
+            self.monkeypatch.setenv(ADDRESS_VARIABLE, api.url)
+            arguments = ["How many?", f"--spending={self.spending}", *options]
+            self.monkeypatch.setattr(sys, "argv", ["sql-agent", *arguments])
+            main()
+        return api
+
+    def events(self) -> list[str]:
+        lines = self.spending.read_text().splitlines()
+        return [Entry.model_validate_json(line).event for line in lines]
+
+
+@pytest.fixture
+def terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Terminal:
+    if sys.platform == "win32":
+        pytest.skip("the agent runs on macOS and Linux")
+    monkeypatch.setattr("sql_agent.sql_service.QueryRunner", DatabaseStandIn)
+    transport = httpx2.ASGITransport(app=create_app())
+
+    def client(url: str, _user: str) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=transport, base_url=url)
+
+    monkeypatch.setattr("sql_agent.command.http_client", client)
+    monkeypatch.setenv(KEY_VARIABLE, FAKE_KEY)
+    spending = tmp_path / "spending.jsonl"
+    spending.touch()
+    return Terminal(monkeypatch, spending)
+
+
+def test_the_model_that_the_user_names_gets_the_question(terminal: Terminal) -> None:
+    name = "claude-sonnet-5-6"
+
+    api = terminal.ask(GOOD_QUERY, say(ANSWER), options=(f"--model={name}",))
+
+    asked = [json.loads(request.body)["model"] for request in api.model_requests]
+    assert asked == [name, name]
+
+
+def test_an_answer_is_saved_only_when_the_user_names_a_file(
+    terminal: Terminal,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "answers.jsonl"
+    before = set(tmp_path.rglob("*"))
+
+    terminal.ask(GOOD_QUERY, say(ANSWER))
+    written = "".join(
+        one.read_text() for one in set(tmp_path.rglob("*")) - before if one.is_file()
+    )
+
+    terminal.ask(GOOD_QUERY, say(ANSWER), options=(f"--save={path}",))
+    terminal.ask(BAD_QUERY, say(NO_ANSWER), options=(f"--save={path}",))
+    first, second = read_answers(path)
+
+    for trace in ("customers", '"60"'):
+        assert trace not in written
+        assert trace in path.read_text()
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert (first.question, first.model) == ("How many?", DEFAULT_MODEL)
+    assert first.asked().outcome == ANSWERED._replace(cells=())
+    [query] = first.asked().attempts
+    assert isinstance(query, QueryRecord)
+    assert query.sql == "SELECT count(*) FROM customers"
+    assert second.asked().outcome == Filled(NO_ANSWER)
+
+
+def test_an_answer_gets_its_own_line_after_one_without_a_line_break(
+    terminal: Terminal,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "answers.jsonl"
+    terminal.ask(GOOD_QUERY, say(ANSWER), options=(f"--save={path}",))
+    path.write_bytes(path.read_bytes().rstrip(b"\n"))
+
+    terminal.ask(BAD_QUERY, say(NO_ANSWER), options=(f"--save={path}",))
+
+    first, second = read_answers(path)
+    assert first.outcome.outcome == "answer"
+    assert second.outcome.outcome == "no_answer"
+
+
+def test_nothing_is_asked_when_the_answer_cannot_be_saved(
+    terminal: Terminal,
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SystemExit, match="cannot be written"):
+        terminal.ask(options=(f"--save={tmp_path / 'missing' / 'answers.jsonl'}",))
+
+    assert terminal.events() == []
+
+
+def test_ctrl_c_stops_a_question_and_keeps_its_dollar(
+    terminal: Terminal,
+    log_folder: Path,
+) -> None:
+    def press_ctrl_c() -> None:
+        signal.pthread_kill(main_thread().ident or 0, signal.SIGINT)
+        time.sleep(30)
+
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(SystemExit) as stop:
+            terminal.ask(Reply(wait=press_ctrl_c))
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+    assert stop.value.code == "Stopped. A question that was sent counts as $1.00."
+    assert terminal.events() == ["started"]
+    [line] = (log_folder / "questions.jsonl").read_text().splitlines()
+    assert QuestionLine.model_validate_json(line).outcome == "stopped"
+
+
+@pytest.mark.parametrize("answer", ["Yes.", "Yes. " * 20_000], ids=["short", "long"])
+def test_a_reader_that_closes_early_ends_the_command_quietly(
+    terminal: Terminal,
+    answer: str,
+) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    message = Answer(answer=answer, assumptions=())
+
+    with os.fdopen(writer, "w") as output:
+        terminal.monkeypatch.setattr(sys, "stdout", output)
+        terminal.ask(GOOD_QUERY, say(message))
+
+    assert terminal.events() == ["started", "finished"]
+
+
+def test_the_dollar_of_a_question_without_a_known_cost_is_named_once(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "spending.jsonl"
+    path.touch()
+    ledger = Ledger(path, "question", limit_usd=5)
+    asked = Asked(Filled(Answer(answer="Yes.", assumptions=())), [], None)
+    ledger.reserve("model", 1)
+
+    start = (
+        "The cost is not known, so $1.00 is counted."
+        " Spent so far: $0.0000 of $5.00."
+    )
+    assert cost(asked, ledger) == f"{start}\n"
+
+    ledger.reserve("another question", 1)
+    assert cost(asked, ledger).startswith(f"{start} Another $1.00 is reserved ")
+
+
+def test_what_is_reserved_is_named_apart_from_what_is_spent(tmp_path: Path) -> None:
+    path = tmp_path / "spending.jsonl"
+    path.touch()
+    ledger = Ledger(path, "question", limit_usd=5)
+    asked = Asked(Filled(Answer(answer="Yes.", assumptions=())), [], 0.25)
+    ledger.settle(ledger.reserve("model", 1), "model", 0.25)
+
+    assert cost(asked, ledger).endswith(" Spent so far: $0.2500 of $5.00.\n")
+
+    ledger.reserve("another question", 1)
+    assert cost(asked, ledger).endswith(
+        " Spent so far: $0.2500 of $5.00. Another $1.00 is reserved for questions that"
+        " are still running or whose cost is not known.\n",
+    )

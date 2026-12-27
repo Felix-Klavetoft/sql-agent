@@ -1,0 +1,266 @@
+import argparse
+import asyncio
+import logging
+import os
+import sys
+import time
+from dataclasses import replace
+from datetime import UTC, datetime
+from math import inf
+from pathlib import Path
+from typing import NamedTuple
+
+import httpx2
+
+from sql_agent.agent import QUESTION_SECONDS, RESERVED_USD, Asked, Model, Stopped, ask
+from sql_agent.agent_program import (
+    DEFAULT_MODEL,
+    UnwantedToolsError,
+    leave_out_late_answers,
+)
+from sql_agent.saved_answers import SavedAnswer, SavedAnswersError, add_text
+from sql_agent.screen import screen
+from sql_agent.service_client import ServiceError, SqlService, http_client
+from sql_agent.spending import DailyLimit, Ledger, NoRoomError, SpendingFileError
+from sql_agent.usage_log import QuestionLine, UsageLog
+from sql_agent.users import (
+    DEFAULT_USER,
+    QUESTIONS_PER_DAY,
+    USD_PER_DAY,
+    USER_FORM,
+    is_user_name,
+)
+
+KEY_VARIABLE = "ANTHROPIC_API_KEY"
+ADDRESS_VARIABLE = "ANTHROPIC_BASE_URL"
+OWN_LEDGER = Path.home() / ".sql-agent" / "spending.jsonl"
+MAX_QUESTION_CHARACTERS = 2000
+
+
+class NotAskedError(Exception):
+    pass
+
+
+class Asking(NamedTuple):
+    service: str
+    user: str
+    model: Model
+    ledger: Ledger
+
+    def within_daily_limits(self) -> Asking:
+        daily = DailyLimit(self.user, QUESTIONS_PER_DAY, USD_PER_DAY)
+        return self._replace(ledger=replace(self.ledger, daily=daily))
+
+
+def question(text: str) -> str:
+    if not text.strip():
+        message = "the question is empty"
+        raise argparse.ArgumentTypeError(message)
+    if len(text) > MAX_QUESTION_CHARACTERS:
+        message = f"write a question of at most {MAX_QUESTION_CHARACTERS} characters"
+        raise argparse.ArgumentTypeError(message)
+    return text
+
+
+def user(text: str) -> str:
+    if not is_user_name(text):
+        raise argparse.ArgumentTypeError(USER_FORM)
+    return text
+
+
+def dollars(text: str) -> float:
+    amount = float(text)
+    if not 0 <= amount < inf:
+        message = "write an amount in dollars, such as 5"
+        raise argparse.ArgumentTypeError(message)
+    return amount
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="sql-agent",
+        description="Answer a question about the wholesaler from its database."
+        f" The key to the model's API is read from {KEY_VARIABLE}.",
+    )
+    parser.add_argument("question", type=question)
+    add_options(parser)
+    parser.add_argument(
+        "--user",
+        type=user,
+        default=DEFAULT_USER,
+        help="who asks, for the limits of each user (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--save",
+        type=Path,
+        metavar="FILE",
+        help="add the question, the answer and the rows to this file, which"
+        " sql-agent-page --saved can show (default: nothing is saved)",
+    )
+    return parser.parse_args()
+
+
+def add_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--service",
+        default="http://127.0.0.1:8000",
+        help="the address of the SQL service (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help="the model to use (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--spending",
+        type=Path,
+        help=f"an existing file that lists what has been spent (default: {OWN_LEDGER})",
+    )
+    parser.add_argument(
+        "--limit",
+        type=dollars,
+        default=5.0,
+        help="the most that everything in that file may cost, in dollars"
+        " (default: %(default)s)",
+    )
+
+
+def model_access() -> dict[str, str]:
+    key = os.environ.get(KEY_VARIABLE, "").strip()
+    if not key:
+        sys.exit(f"{KEY_VARIABLE} is not set.")
+    access = {
+        KEY_VARIABLE: key,
+        "API_TIMEOUT_MS": f"{QUESTION_SECONDS * 1000:.0f}",
+        "CLAUDE_CODE_MAX_RETRIES": "2",
+    }
+    if address := os.environ.get(ADDRESS_VARIABLE):
+        access[ADDRESS_VARIABLE] = address
+    return access
+
+
+def open_ledger(
+    chosen: Path | None,
+    limit_usd: float,
+    purpose: str = "question",
+) -> Ledger:
+    if chosen is None:
+        OWN_LEDGER.parent.mkdir(exist_ok=True)
+        OWN_LEDGER.touch()
+    elif not chosen.is_file():
+        sys.exit(f"There is no file {chosen}. Create an empty one to start a new list.")
+    return Ledger(chosen or OWN_LEDGER, purpose, limit_usd)
+
+
+async def ask_and_log(question: str, asking: Asking) -> Asked:
+    asyncio.get_running_loop().set_exception_handler(leave_out_late_answers)
+    log = UsageLog("questions")
+    started_at = datetime.now(UTC)
+    start = time.perf_counter()
+    try:
+        async with http_client(asking.service, asking.user) as http:
+            service = SqlService(http)
+            await service.views()
+            asked = await ask(question, service, asking.ledger, asking.model)
+    except (ServiceError, httpx2.InvalidURL) as error:
+        message = f"{asking.service}: {error}"
+        raise NotAskedError(message) from None
+    except (NoRoomError, SpendingFileError) as error:
+        raise NotAskedError(str(error)) from None
+    except UnwantedToolsError, asyncio.CancelledError:
+        log.write(usage_line(None, asking, started_at, start))
+        raise
+    log.write(usage_line(asked, asking, started_at, start))
+    return asked
+
+
+def spent_so_far(ledger: Ledger, already_named: float = 0) -> str:
+    spent, reserved = ledger.totals()
+    text = f"Spent so far: ${spent:.4f} of ${ledger.limit_usd:.2f}."
+    if reserved > already_named:
+        text += (
+            f" Another ${reserved - already_named:.2f} is reserved for questions that"
+            " are still running or whose cost is not known."
+        )
+    return text
+
+
+def own_cost(usd: float | None) -> str:
+    if usd is None:
+        return f"The cost is not known, so ${RESERVED_USD:.2f} is counted."
+    source = ", by the SDK's own estimate" if usd else ""
+    return f"Cost: ${usd:.4f}{source}."
+
+
+def cost(asked: Asked, ledger: Ledger) -> str:
+    already_named = RESERVED_USD if asked.usd is None else 0
+    return f"{own_cost(asked.usd)} {spent_so_far(ledger, already_named)}\n"
+
+
+def show(text: str) -> None:
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        with Path(os.devnull).open("w") as nowhere:
+            os.dup2(nowhere.fileno(), sys.stdout.fileno())
+
+
+def usage_line(
+    asked: Asked | None,
+    asking: Asking,
+    started_at: datetime,
+    start: float,
+) -> QuestionLine:
+    line = QuestionLine(
+        time=started_at,
+        user=asking.user,
+        model=asking.model.name,
+        milliseconds=round((time.perf_counter() - start) * 1000),
+        outcome="stopped",
+    )
+    if asked is None:
+        return line
+    outcome = asked.outcome
+    return line.model_copy(
+        update={
+            "queries": len(asked.attempts),
+            "input_tokens": asked.tokens and asked.tokens.read,
+            "output_tokens": asked.tokens and asked.tokens.written,
+            "usd": asked.usd,
+            "outcome": "stopped"
+            if isinstance(outcome, Stopped)
+            else outcome.message.outcome,
+        },
+    )
+
+
+def main(*, scripted: bool = False) -> None:
+    logging.getLogger("claude_agent_sdk").setLevel(logging.ERROR)
+    given = arguments()
+    asking = Asking(
+        service=given.service,
+        user=given.user,
+        model=Model(given.model, model_access()),
+        ledger=open_ledger(given.spending, given.limit),
+    ).within_daily_limits()
+    asked_at = datetime.now(UTC)
+    try:
+        if given.save:
+            add_text(given.save, "")
+        asked = asyncio.run(ask_and_log(given.question, asking))
+        show(f"{screen(asked, given.service)}\n{cost(asked, asking.ledger)}")
+        if given.save:
+            model = None if scripted else given.model
+            saved = SavedAnswer.of(asked, given.question, asked_at, model)
+            add_text(given.save, saved.as_line())
+    except (NotAskedError, UnwantedToolsError, SavedAnswersError) as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        sys.exit(f"Stopped. A question that was sent counts as ${RESERVED_USD:.2f}.")
+    if isinstance(asked.outcome, Stopped):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
