@@ -1,0 +1,11 @@
+networks:
+  agent:
+    driver_opts: !reset
+  database:
+    driver_opts: !reset
+  page:
+    driver_opts: !reset
+  model-api: &apart
+    driver_opts:
+      isolate: "true"
+  outside: *apart

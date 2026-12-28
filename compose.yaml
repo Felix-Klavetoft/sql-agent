@@ -1,0 +1,132 @@
+name: sql-agent
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges"]
+  pids_limit: 100
+  mem_limit: 512m
+  tmpfs: [/tmp]
+
+x-program: &program
+  <<: *hardened
+  image: ${COMPOSE_PROJECT_NAME}-programs
+  build:
+    context: .
+    target: programs
+
+x-asks: &asks
+  <<: *hardened
+  image: ${COMPOSE_PROJECT_NAME}-agent
+  build:
+    context: .
+    target: agent
+  mem_limit: 1g
+  environment:
+    ANTHROPIC_BASE_URL: http://proxy:8000
+    ANTHROPIC_API_KEY: the-proxy-has-the-key
+  volumes:
+    - agent-files:/home/sql-agent/.sql-agent
+  dns: [127.0.0.1]
+  depends_on:
+    service:
+      condition: service_healthy
+    proxy:
+      condition: service_healthy
+
+x-listens: &listens
+  test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/8000"]
+  interval: 5s
+  timeout: 5s
+  retries: 12
+
+services:
+  database:
+    <<: *hardened
+    image: ${COMPOSE_PROJECT_NAME}-database
+    build:
+      context: .
+      target: database
+    tmpfs: [/tmp, /run/postgresql]
+    environment:
+      POSTGRES_DB: wholesaler
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+    volumes:
+      - database:/var/lib/postgresql
+      - reader-password:/reader-password
+    networks: [database]
+    healthcheck:
+      test: [CMD, pg_isready, --host=127.0.0.1, --dbname=wholesaler]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  service:
+    <<: *program
+    command:
+      - sh
+      - -c
+      - PGPASSWORD=$$(cat /reader-password/password) exec uvicorn sql_agent.sql_service:app --host 0.0.0.0
+    environment:
+      PGHOST: database
+    volumes:
+      - reader-password:/reader-password:ro
+      - service-log:/home/sql-agent/.sql-agent
+    networks: [agent, database]
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck: *listens
+
+  proxy:
+    <<: *program
+    command: [uvicorn, --factory, "sql_agent.model_proxy:app_with_the_key", --host, 0.0.0.0]
+    secrets: [anthropic-api-key]
+    networks: [agent, model-api]
+    healthcheck: *listens
+
+  agent:
+    <<: *asks
+    entrypoint: [sql-agent, --service, "http://service:8000"]
+    networks: [agent]
+
+  page:
+    <<: *asks
+    entrypoint:
+      - sql-agent-page
+      - --service=http://service:8000
+      - --host=0.0.0.0
+      - --port=8000
+    networks: [agent, page]
+    healthcheck: *listens
+
+  door:
+    <<: *program
+    command: [python, -m, sql_agent.door, 0.0.0.0, page]
+    networks: [page, outside]
+    ports: ["127.0.0.1:${SQL_AGENT_PAGE_PORT:-8080}:8000"]
+    depends_on:
+      page:
+        condition: service_healthy
+    healthcheck: *listens
+
+networks:
+  agent: &closed
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  database: *closed
+  page: *closed
+  model-api:
+  outside:
+
+volumes:
+  database:
+  reader-password:
+  service-log:
+  agent-files:
+
+secrets:
+  anthropic-api-key:
+    file: ${SQL_AGENT_KEY_FILE:-./secrets/anthropic-api-key}

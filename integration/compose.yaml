@@ -1,0 +1,20 @@
+services:
+  proxy:
+    environment:
+      MODEL_API: http://model:8000
+    depends_on:
+      model:
+        condition: service_healthy
+
+  model:
+    image: ${COMPOSE_PROJECT_NAME}-agent
+    command: [uvicorn, --app-dir, /tests, "integration.stand_in_model:app", --host, 0.0.0.0]
+    volumes:
+      - ./integration:/tests/integration:ro
+      - ./trials:/tests/trials:ro
+    networks: [model-api]
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/8000"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
