@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The stage of the video</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body {
+  background: #0f1b18; color: #e6efec; height: 640px; overflow: hidden; width: 1024px;
+  font: 17px/1.4 Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", sans-serif;
+}
+header {
+  align-items: center; display: flex; gap: 20px; height: 88px; justify-content: space-between;
+  padding: 0 24px;
+}
+#caption { font-size: 27px; font-weight: 600; line-height: 1.2; }
+#detail { color: #a3bab3; font-size: 18px; margin-top: 3px; }
+#label {
+  background: #83d3bf; border-radius: 3px; color: #0f1b18; flex: none; font-size: 18px;
+  font-weight: 600; padding: 5px 12px;
+}
+#label.stand-in { background: #ffb092; }
+#view { height: 552px; overflow: hidden; position: relative; }
+#view img { height: 552px; left: 0; position: absolute; top: 0; transform-origin: 0 0; width: 1024px; }
+#pointer { height: 30px; left: 0; position: absolute; top: 0; width: 22px; }
+#terminal { height: 552px; padding: 26px 16px; background: #08110f; }
+#terminal pre {
+  font: 15px/2.5 "SF Mono", Menlo, "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
+#terminal .command { color: #ffffff; font-weight: 700; }
+#terminal .cut { color: #7d958e; }
+#terminal b { color: #83d3bf; }
+#card { display: grid; height: 640px; align-content: center; padding: 0 90px; }
+#card h1 { font-size: 64px; line-height: 1.1; }
+#card p { font-size: 31px; line-height: 1.35; margin-top: 22px; }
+#card small { color: #a3bab3; display: block; font-size: 21px; margin-top: 34px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+<div><p id="caption"></p><p id="detail"></p></div>
+<p id="label"></p>
+</header>
+<div id="view">
+<img alt="">
+<svg id="pointer" viewBox="0 0 22 30"><path d="M2 2v22l5.5-5 3.6 8.6 4-1.7-3.6-8.4H19z"
+fill="#16302b" stroke="#fff" stroke-width="2"/></svg>
+</div>
+<div id="terminal"><pre></pre></div>
+<div id="card"><h1></h1><p></p><small></small></div>
+<script>
+const at = (name) => document.querySelector(name);
+
+function lineOf(text) {
+  const line = document.createElement("div");
+  const [, before, passed, after] = /^(.*?)(PASSED|$)(.*)$/.exec(text);
+  const kind = text.startsWith("$ ") ? "command" : text.startsWith("⋯") ? "cut" : "";
+  const word = document.createElement("b");
+  word.textContent = passed;
+  line.className = kind;
+  line.append(before, word, after);
+  return line;
+}
+
+async function show(shot) {
+  const kinds = { "#view": shot.page, "#terminal": shot.lines, "#card": shot.card };
+  for (const [name, content] of Object.entries(kinds)) {
+    at(name).hidden = content.length === 0;
+  }
+  at("header").hidden = shot.card.length > 0;
+  at("#caption").textContent = shot.caption;
+  at("#detail").textContent = shot.detail;
+  at("#label").textContent = shot.label;
+  at("#label").className = shot.label;
+  at("#terminal pre").replaceChildren(...shot.lines.map(lineOf));
+  for (const [place, text] of shot.card.entries()) {
+    at("#card").children[place].textContent = text;
+  }
+  if (shot.page) {
+    const picture = at("#view img");
+    const [x, y, scale] = shot.zoom;
+    picture.src = `data:image/png;base64,${shot.page}`;
+    picture.style.transform = `scale(${scale}) translate(${-x}px, ${-y}px)`;
+    at("#pointer").style.transform = `translate(${shot.pointer[0]}px, ${shot.pointer[1]}px)`;
+    at("#pointer").style.visibility = scale === 1 ? "visible" : "hidden";
+    await picture.decode();
+  }
+}
+</script>
+</body>
+</html>

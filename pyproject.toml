@@ -40,6 +40,36 @@ dev = [
 [tool.pytest]
 testpaths = ["tests"]
 
+[tool.importlinter]
+root_packages = ["sql_agent", "tests"]
+
+[[tool.importlinter.contracts]]
+name = "import-linter finds no module or package directly under sql_agent without a layer"
+type = "layers"
+containers = ["sql_agent"]
+layers = [
+    "page_server | sql_service | model_proxy | door",
+    "command | page",
+    "screen | saved_answers",
+    "agent",
+    "handover",
+    "places",
+    "question_tools",
+    "service_client | usage_log",
+    "query_record",
+    "query_runner",
+    "column_origins | periods",
+    "query_check | sample_data | agent_program | spending | loose_numbers | users | markup",
+    "tool_names | incoming",
+]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "import-linter finds no import of tests in sql_agent"
+type = "forbidden"
+source_modules = ["sql_agent"]
+forbidden_modules = ["tests"]
+
 [tool.pyright]
 typeCheckingMode = "strict"
 extraPaths = [".", "src"]
