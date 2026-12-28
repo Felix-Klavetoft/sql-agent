@@ -1,0 +1,48 @@
+name: verify
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.17
+      - name: look for secrets in every commit
+        env:
+          GITLEAKS_ARCHIVE: gitleaks_8.30.1_linux_x64.tar.gz
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$GITLEAKS_ARCHIVE"
+          echo "$GITLEAKS_SHA256  $GITLEAKS_ARCHIVE" | sha256sum --check
+          tar -xzf "$GITLEAKS_ARCHIVE" gitleaks
+          ./gitleaks git "$GITHUB_WORKSPACE" --log-opts='--full-history HEAD' --no-banner --redact --verbose
+      - name: lint
+        run: uvx ruff@0.17.8 check
+      - name: types
+        run: uv run --locked --with 'pyright[nodejs]==1.1.414' pyright
+      - name: layers
+        run: uv run --locked --with import-linter==2.18 lint-imports
+      - name: shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
+      - name: tests without network
+        run: uv run --locked python -m pytest -p tests.no_network

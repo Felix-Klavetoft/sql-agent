@@ -1,0 +1,48 @@
+name: integration
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      INTEGRATION_CONTAINER: sql-agent-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.17
+      - name: let rootless Podman find the user's session
+        run: |
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      - name: show which Podman and which network programs run the tests
+        run: podman info
+      - name: try to break out of a real PostgreSQL and of the closed setup
+        run: uv run --locked pytest -p no:cacheprovider -v integration
+      - name: remove the container
+        if: always()
+        run: |
+          pkill -KILL -f -- "--name=$INTEGRATION_CONTAINER" || true
+          podman rm --force --volumes --ignore "$INTEGRATION_CONTAINER"
+      - name: remove the closed setup
+        if: always()
+        run: |
+          uv run --locked podman-compose "--project-name=$INTEGRATION_CONTAINER-closed" \
+            --file=compose.yaml --file=podman-compose.yaml --file=integration/compose.yaml \
+            down --volumes --rmi all
