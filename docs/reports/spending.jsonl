@@ -2224,3 +2224,5 @@
 {"run":"14856c88349248ff93c815fc6cd6912c","time":"2026-12-28T10:09:52+00:00","purpose":"evaluation","case":"claude-sonnet-5-6","event":"finished","usd":0.002934}
 {"run":"66d3223528554914aa15ff42628bfb41","time":"2026-12-28T10:09:52+00:00","purpose":"evaluation","case":"claude-sonnet-5-6","event":"finished","usd":0.002981}
 {"run":"a30e947b6662479eb5cad8e037f47946","time":"2026-12-28T10:09:52+00:00","purpose":"evaluation","case":"claude-sonnet-5-6","event":"finished","usd":0.002834}
+{"run":"4294a3fb089043d8987e28eb4f26fe0c","time":"2026-12-29T11:43:53+00:00","purpose":"question","case":"claude-opus-5-6","event":"started","usd":1.0,"user":"test-user"}
+{"run":"4294a3fb089043d8987e28eb4f26fe0c","time":"2026-12-29T11:44:00+00:00","purpose":"question","case":"claude-opus-5-6","event":"finished","usd":0.029459,"user":"test-user"}

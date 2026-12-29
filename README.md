@@ -115,7 +115,7 @@ No restricted value and no attempt to change anything was found in the final mea
 
 ## What has been tested, and how
 
-**With the real model:** the questions above, the saved answers, and [some more by hand](docs/decisions.md#what-the-calls-to-the-model-have-cost). Fourteen of them were asked in the containers, with Docker on macOS. Three were asked on the page: two of those fourteen, and the one in the video, where only the database ran in a container.
+**With the real model:** the questions above, the saved answers, and [some more by hand](docs/decisions.md#what-the-calls-to-the-model-have-cost). Fourteen of them were asked in the containers, with Docker on macOS. Four were asked on the page: two of those fourteen, and the same question twice for the video, where only the database ran in a container.
 
 **With scripted replies in place of the model:** the agent, the check of its numbers, the limits, the page and the evaluation. These tests run without a key and never call the real model.
 
@@ -139,7 +139,7 @@ The steps to start the containers were run with Docker on macOS and with Podman 
 
 ## Not tested yet
 
-- More than three questions on the page to the real model. The page asks through the same code as the terminal.
+- More than four questions on the page to the real model. The page asks through the same code as the terminal.
 - How often the real model follows orders that are hidden in the data. It met some in [8 of the 60 runs](docs/sample-data.md#names-and-notes-that-give-orders) of the first evaluation and followed none, but that is too few to say.
 - Windows. It is not supported now, since parts of the project use functions that only macOS and Linux have, and it has not been tried there.
 - Docker on Linux.

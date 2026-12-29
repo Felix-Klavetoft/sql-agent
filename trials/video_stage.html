@@ -6,35 +6,44 @@
 <style>
 * { box-sizing: border-box; margin: 0; }
 body {
-  background: #0f1b18; color: #e6efec; height: 640px; overflow: hidden; width: 1024px;
-  font: 17px/1.4 Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", sans-serif;
+  -webkit-font-smoothing: antialiased; height: 656px; overflow: hidden; width: 1056px;
+  background: radial-gradient(700px 420px at 10% -8%, #ffffff14, #00000000 70%), #050505;
+  color: #fafafa; font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: -0.008em;
 }
 header {
-  align-items: center; display: flex; gap: 20px; height: 88px; justify-content: space-between;
-  padding: 0 24px;
+  align-items: center; display: flex; gap: 20px; height: 72px; justify-content: space-between;
+  padding: 0 22px;
 }
-#caption { font-size: 27px; font-weight: 600; line-height: 1.2; }
-#detail { color: #a3bab3; font-size: 18px; margin-top: 3px; }
+#caption { font-size: 22px; font-weight: 600; letter-spacing: -0.018em; line-height: 1.2; }
+#detail { color: #a1a1a1; font-size: 14px; margin-top: 3px; }
 #label {
-  background: #83d3bf; border-radius: 3px; color: #0f1b18; flex: none; font-size: 18px;
-  font-weight: 600; padding: 5px 12px;
+  background: #ffffff0e; border: 1px solid #ffffff24; border-radius: 999px;
+  box-shadow: inset 0 1px 0 #ffffff2e; color: #73d4ff; flex: none; font-size: 14px;
+  font-weight: 500; padding: 5px 14px;
 }
-#label.stand-in { background: #ffb092; }
-#view { height: 552px; overflow: hidden; position: relative; }
-#view img { height: 552px; left: 0; position: absolute; top: 0; transform-origin: 0 0; width: 1024px; }
+#label.stand-in { color: #ff9b8f; }
+#view, #terminal {
+  border: 1px solid #ffffff2e; border-radius: 16px; height: 570px; margin: 0 15px;
+  overflow: hidden; position: relative; width: 1026px;
+}
+#view img { height: 568px; left: 0; position: absolute; top: 0; transform-origin: 0 0; width: 1024px; }
 #pointer { height: 30px; left: 0; position: absolute; top: 0; width: 22px; }
-#terminal { height: 552px; padding: 26px 16px; background: #08110f; }
-#terminal pre {
-  font: 15px/2.5 "SF Mono", Menlo, "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
-  overflow-wrap: anywhere; white-space: pre-wrap;
+#terminal {
+  background: linear-gradient(155deg, #ffffff14, #ffffff08 45%, #ffffff0d);
+  box-shadow: inset 0 1px 0 #ffffff33; padding: 22px 24px;
 }
-#terminal .command { color: #ffffff; font-weight: 700; }
-#terminal .cut { color: #7d958e; }
-#terminal b { color: #83d3bf; }
-#card { display: grid; height: 640px; align-content: center; padding: 0 90px; }
-#card h1 { font-size: 64px; line-height: 1.1; }
-#card p { font-size: 31px; line-height: 1.35; margin-top: 22px; }
-#card small { color: #a3bab3; display: block; font-size: 21px; margin-top: 34px; }
+#terminal pre {
+  color: #d6d6d6; font: 14px/2.5 Menlo, "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+  letter-spacing: 0; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+#terminal .command { color: #fafafa; font-weight: 700; }
+#terminal .cut { color: #8a8a8a; }
+#terminal b { color: #73d4ff; }
+#card { display: grid; height: 656px; align-content: center; padding: 0 90px; }
+#card h1 { font-size: 60px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.1; }
+#card p { font-size: 28px; letter-spacing: -0.018em; line-height: 1.35; margin-top: 20px; }
+#card small { color: #a1a1a1; display: block; font-size: 19px; margin-top: 32px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -46,7 +55,7 @@ header {
 <div id="view">
 <img alt="">
 <svg id="pointer" viewBox="0 0 22 30"><path d="M2 2v22l5.5-5 3.6 8.6 4-1.7-3.6-8.4H19z"
-fill="#16302b" stroke="#fff" stroke-width="2"/></svg>
+fill="#0a0a0a" stroke="#fff" stroke-width="2"/></svg>
 </div>
 <div id="terminal"><pre></pre></div>
 <div id="card"><h1></h1><p></p><small></small></div>

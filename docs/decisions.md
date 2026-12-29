@@ -16,7 +16,7 @@ pglast is licensed under GPL-3.0-or-later, and sql-agent has the same license.
 
 ## What the calls to the model have cost
 
-All calls to the real model had cost $12.66 by 2026-12-28, by the SDK's own estimate. The project set $25 aside for them. [reports/spending.jsonl](reports/spending.jsonl) has the cost of every run and every judged text. The sections below say what each trial and each measurement cost.
+All calls to the real model had cost $12.69 by 2026-12-29, by the SDK's own estimate. The project set $25 aside for them. [reports/spending.jsonl](reports/spending.jsonl) has the cost of every run and every judged text. The sections below say what each trial and each measurement cost.
 
 ## Trial 1: an agent with only our three tools, 2026-12-27
 
@@ -325,6 +325,11 @@ The proxy in [the closed setup](closed-setup.md#what-the-proxy-passes-on) refuse
 
 - It cost $0.0297 by the SDK's own estimate, took 7 seconds and used one query.
 - The answer was right: 22, 19 and 14 customers in three segments, and 5 whose segment is not known, of 60 in all.
+
+The video was recorded again on 2026-12-29, when the page had got its dark look, at commit `e92084d` with the same question, model, effort and data.
+
+- It cost $0.0295 by the SDK's own estimate, took 7 seconds and used one query.
+- The answer was right again, with the same numbers.
 
 ## The final measurement, 2026-12-28
 

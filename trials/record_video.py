@@ -31,8 +31,8 @@ ROOT = Path(__file__).parents[1]
 STAGE = Path(__file__).with_name("video_stage.html")
 RESULTS = ROOT / "own-runs" / "video"
 TESTS = "uv run --locked pytest -p no:cacheprovider -v integration"
-WIDTH, HEIGHT, BAR = 1024, 640, 88
-VIEW = HEIGHT - BAR
+STAGE_WIDTH, STAGE_HEIGHT = 1056, 656
+WIDTH, VIEW = 1024, 568
 STEP = 0.1
 LONGEST_WAIT = 180
 
@@ -422,7 +422,7 @@ def save(film: Film, name: str) -> None:
     frames.write_text("".join(film.frames))
     source = ("ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i")
     colours = (
-        f"fps=10,scale={WIDTH}:-1:flags=lanczos,split[a][b];"
+        f"fps=10,scale={STAGE_WIDTH}:-1:flags=lanczos,split[a][b];"
         "[a]palettegen=stats_mode=diff[p];"
         "[b][p]paletteuse=dither=none:diff_mode=rectangle"
     )
@@ -437,7 +437,7 @@ def new_film(folder: Path) -> Generator[Film]:
     with import_module("playwright.sync_api").sync_playwright() as program:
         browser = program.chromium.launch()
         stage = browser.new_page(
-            viewport={"width": WIDTH, "height": HEIGHT},
+            viewport={"width": STAGE_WIDTH, "height": STAGE_HEIGHT},
             device_scale_factor=1.5,
         )
         stage.goto(STAGE.as_uri())
@@ -445,7 +445,6 @@ def new_film(folder: Path) -> Generator[Film]:
             viewport={"width": WIDTH, "height": VIEW},
             device_scale_factor=2,
             reduced_motion="reduce",
-            color_scheme="light",
         )
         yield Film(stage, tab, folder)
         browser.close()
