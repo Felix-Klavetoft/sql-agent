@@ -54,7 +54,10 @@ class SavedFile[T: Model]:
                 saved.append(self.form.model_validate_json(line))
             except ValidationError:
                 name = self.form.__name__.lower()
-                message = f"{self.path}: line {number} is not a saved {name}."
+                message = (
+                    f"{self.path}: line {number} is not a saved {name}."
+                    " Remove that line to go on without it."
+                )
                 raise SavedFileError(message) from None
         return saved
 

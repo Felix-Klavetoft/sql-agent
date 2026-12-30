@@ -33,8 +33,9 @@ def test_a_file_that_is_no_spending_list_is_left_as_it_was(
 ) -> None:
     path = tmp_path / "spending.jsonl"
     path.write_bytes(content)
+    problem = "is not a list of what has been spent.* remove it to go on without its"
 
-    with pytest.raises(SpendingFileError, match="is not a list of what has been spent"):
+    with pytest.raises(SpendingFileError, match=problem):
         Ledger(path, "question", limit_usd=5).reserve("case", 1)
 
     assert path.read_bytes() == content

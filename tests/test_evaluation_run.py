@@ -489,7 +489,8 @@ def test_a_results_file_never_mixes_two_setups(
 def test_a_file_that_has_something_else_is_left_as_it_was(fake: Fake) -> None:
     fake.results.path.write_text('{"question": "half a li', encoding="utf-8")
 
-    assert "line 1 is not a saved run" in fake.fails(SavedFileError, [])
+    problem = "line 1 is not a saved run. Remove that line to go on without it."
+    assert problem in fake.fails(SavedFileError, [])
     assert fake.results.path.read_text(encoding="utf-8") == '{"question": "half a li'
     assert fake.ledger.spent() == {}
 
