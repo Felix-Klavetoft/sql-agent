@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from sql_agent.api_key import is_one_key
 from sql_agent.incoming import LimitedBody
 from sql_agent.tool_names import OUR_TOOLS
 
@@ -219,6 +220,6 @@ def create_app(key: str, address: str = MODEL_API) -> FastAPI:
 
 def app_with_the_key() -> FastAPI:
     key = KEY_FILE.read_text(encoding="utf-8").strip()
-    if not key or not key.isascii() or not key.isprintable() or " " in key:
+    if not is_one_key(key):
         sys.exit(NOT_ONE_KEY)
     return create_app(key, os.environ.get(ADDRESS_VARIABLE, MODEL_API))
