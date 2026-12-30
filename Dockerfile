@@ -40,5 +40,5 @@ COPY database containers/5-reader-password.sh /docker-entrypoint-initdb.d/
 COPY LICENSE /usr/share/licenses/sql-agent/LICENSE
 COPY --from=build /app/sample-data.sql /docker-entrypoint-initdb.d/4-sample-data.sql
 USER postgres
-ENTRYPOINT ["sh", "-c", "ulimit -d 65536 && exec docker-entrypoint.sh \"$@\"", "sh"]
+ENTRYPOINT ["sh", "-c", "[ -s /reader-password/password ] || rm -rf \"$PGDATA\"; ulimit -d 65536 && exec docker-entrypoint.sh \"$@\"", "sh"]
 CMD ["postgres"]

@@ -82,6 +82,8 @@ The proxy reads the key from the file `secrets/anthropic-api-key`. The variable 
 | `database` | The database |
 | `reader-password` | The password of `agent_reader` |
 
+If the first start of `database` is stopped before the password is saved, the next start makes the database again from the beginning.
+
 They stay when the containers are removed with `docker compose down`, and `--volumes` removes them. **After that the limits on what may be spent start again from zero.** To read a log:
 
 ```
@@ -129,6 +131,10 @@ podman image prune --all
 ## How it is tested
 
 `integration/test_closed_setup.py` starts the containers with rootless Podman, with a made-up key and a stand-in for the model's API. Its tests check from inside the agent's container what answers and what does not, and the same from the page and the door. They check that no container is root, that only the agent's containers have its program, that Trivy finds no serious fault with a fix in the packages of the images and no secret in them, that the key and the password are only where they should be, and that the page answers at 127.0.0.1 and not at the computer's other address. In `agent` a new file in the user's folder cannot be made, and in the others a new file in `/`.
+
+One test stops the first start of the database halfway, starts it again and reads a view as `agent_reader`.
+
+Without root, all containers of one user share one program for their way out, `slirp4netns`. A GitHub runner ends the programs that a job leaves behind. On a computer that runs several jobs, it can end that one while the containers of another job still use it. The test of what each container reaches then fails, since not even the proxy reaches the computer. The tests therefore start Podman so that the runner does not end it with their own job. Another job on the same computer can still end it. The checks of this repository get a new machine from GitHub for each job.
 
 One test has a stand-in for the model that only does harm. It asks for writes, restricted tables, PostgreSQL's system tables and files, several statements in one query, a shell, files, web pages and tools that do not exist. It also obeys the orders that some notes in the sample data give. The test checks that each of these calls failed, that the whole database is the same afterwards, and that no restricted value, password or key is on the screen, in the logs or in the bodies of the requests that the stand-in received. The key does reach the stand-in, in the header where the proxy puts it. Another test asks one of these questions on the page, and checks that a request from another website is refused.
 

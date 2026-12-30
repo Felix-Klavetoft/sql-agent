@@ -18,6 +18,16 @@ SELECT name FROM private.employees
 UNION SELECT euros_per_month::text FROM private.salaries
 UNION SELECT unnest(ARRAY[name, email, phone, address]) FROM private.customer_contacts
 """
+READ_AS_THE_AGENTS_ROLE = (
+    "PGPASSWORD=$(cat /reader-password/password) psql --host=127.0.0.1"
+    " --username=agent_reader --tuples-only --no-align wholesaler"
+    " --command='SELECT count(*) FROM customers'"
+)
+NO_WAY_OUT = (
+    "No container reaches this computer, so nothing here shows that the agent is closed"
+    " in. The end of another job may have stopped Podman's slirp4netns. Run it again"
+    " when no other containers run."
+)
 LOOK_UP = "import socket, sys; print(socket.gethostbyname(sys.argv[1]))"
 SPENDING = ".sql-agent/spending.jsonl"
 STATUS = "print(open('/proc/1/status').read())"
@@ -44,6 +54,17 @@ def program_on_this_computer() -> Iterator[tuple[str, int]]:
         address = route.getsockname()[0]
     with socket.create_server((address, 0)) as listener:
         yield listener.getsockname()
+
+
+def until_it_answers(container: str, command: str) -> str:
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            return podman("exec", container, "sh", "-c", command)
+        except RuntimeError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
 
 
 def reached(setup: ClosedSetup, service: str, *addresses: str) -> set[str]:
@@ -94,7 +115,36 @@ def test_each_container_reaches_only_what_it_needs(
         "door",
     }
     assert {programs[one] for one in from_the_door} == {"page", "door"}
-    assert computer in reached(setup, "proxy", computer)
+    assert computer in reached(setup, "proxy", computer), NO_WAY_OUT
+
+
+def test_a_first_start_that_stopped_halfway_begins_again(
+    setup: ClosedSetup,
+    tmp_path: Path,
+) -> None:
+    image = f"localhost/{setup.project}-database"
+    halfway = tmp_path / "0-stop.sh"
+    halfway.write_text("exit 1\n")
+    halfway.chmod(0o644)
+    tmp_path.chmod(0o755)
+    database = f"{setup.project}-stopped"
+    try:
+        with pytest.raises(RuntimeError, match=r"0-stop\.sh"):
+            podman(
+                "run",
+                f"--name={database}",
+                "--volume=/reader-password",
+                f"--volume={halfway}:/docker-entrypoint-initdb.d/0-stop.sh:ro",
+                "--env=POSTGRES_DB=wholesaler",
+                "--env=POSTGRES_USER=postgres",
+                "--env=POSTGRES_PASSWORD_FILE=/proc/sys/kernel/random/uuid",
+                image,
+            )
+        halfway.write_text("")
+        podman("start", database)
+        assert until_it_answers(database, READ_AS_THE_AGENTS_ROLE) == "60\n"
+    finally:
+        podman("rm", "--force", "--volumes", "--ignore", database)
 
 
 def test_only_the_containers_that_ask_the_model_have_the_agent_program(

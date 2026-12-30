@@ -19,6 +19,7 @@ PAGE_PORT_VARIABLE = "SQL_AGENT_PAGE_PORT"
 COMPOSE_FILES = ("compose.yaml", "podman-compose.yaml", "integration/compose.yaml")
 PROGRAMS = ("database", "service", "proxy", "page", "door")
 START_SECONDS = 180
+NOT_ENDED_WITH_THE_JOB = {"RUNNER_TRACKING_ID": ""}
 SHOW_RECEIVED = (
     "import urllib.request as r;"
     "print(r.urlopen('http://127.0.0.1:8000/received').read().decode())"
@@ -51,6 +52,7 @@ class ClosedSetup:
                 "--podman-build-args=--layers=false",
                 *arguments,
                 env=os.environ
+                | NOT_ENDED_WITH_THE_JOB
                 | {
                     KEY_FILE_VARIABLE: str(self.key_file),
                     PAGE_PORT_VARIABLE: str(self.page_port),
