@@ -18,6 +18,7 @@ from sql_agent.agent_program import (
     UnwantedToolsError,
     leave_out_late_answers,
 )
+from sql_agent.api_key import is_one_key
 from sql_agent.saved_answers import SavedAnswer, SavedAnswersError, add_text
 from sql_agent.screen import screen
 from sql_agent.service_client import ServiceError, SqlService, http_client
@@ -56,6 +57,11 @@ def question(text: str) -> str:
     if not text.strip():
         message = "the question is empty"
         raise argparse.ArgumentTypeError(message)
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        message = "the question is not in UTF-8. Save or type it as UTF-8"
+        raise argparse.ArgumentTypeError(message) from None
     if len(text) > MAX_QUESTION_CHARACTERS:
         message = f"write a question of at most {MAX_QUESTION_CHARACTERS} characters"
         raise argparse.ArgumentTypeError(message)
@@ -129,6 +135,11 @@ def model_access() -> dict[str, str]:
     key = os.environ.get(KEY_VARIABLE, "").strip()
     if not key:
         sys.exit(f"{KEY_VARIABLE} is not set.")
+    if not is_one_key(key):
+        sys.exit(
+            f"{KEY_VARIABLE} has to hold one key and nothing else."
+            " Copy the whole key again.",
+        )
     access = {
         KEY_VARIABLE: key,
         "API_TIMEOUT_MS": f"{QUESTION_SECONDS * 1000:.0f}",
@@ -145,8 +156,14 @@ def open_ledger(
     purpose: str = "question",
 ) -> Ledger:
     if chosen is None:
-        OWN_LEDGER.parent.mkdir(exist_ok=True)
-        OWN_LEDGER.touch()
+        try:
+            OWN_LEDGER.parent.mkdir(exist_ok=True)
+            OWN_LEDGER.touch()
+        except OSError as error:
+            sys.exit(
+                f"{error.filename} cannot be used: {error.strerror}."
+                " Name another list with --spending.",
+            )
     elif not chosen.is_file():
         sys.exit(f"There is no file {chosen}. Create an empty one to start a new list.")
     return Ledger(chosen or OWN_LEDGER, purpose, limit_usd)

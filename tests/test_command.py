@@ -141,6 +141,67 @@ def test_the_command_stops_without_a_key(monkeypatch: pytest.MonkeyPatch) -> Non
     assert run_command(monkeypatch, "How many?") == "ANTHROPIC_API_KEY is not set."
 
 
+@pytest.mark.parametrize("key", ["sk-ant-••••", "first\nsecond", "two keys"])
+def test_a_broken_key_stops_the_command_and_is_not_shown(
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    monkeypatch.setenv(KEY_VARIABLE, key)
+
+    assert run_command(monkeypatch, "How many?") == (
+        "ANTHROPIC_API_KEY has to hold one key and nothing else."
+        " Copy the whole key again."
+    )
+
+
+def test_a_question_that_is_not_in_utf_8_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    question = b"Which caf\xe9 has the most orders?".decode(errors="surrogateescape")
+
+    assert run_command(monkeypatch, question) == "2"
+    assert "not in UTF-8. Save or type it as UTF-8" in capsys.readouterr().err
+
+
+def test_a_list_that_cannot_be_made_stops_the_command(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv(KEY_VARIABLE, FAKE_KEY)
+    in_the_way = tmp_path / ".sql-agent"
+    in_the_way.touch()
+    monkeypatch.setattr("sql_agent.command.OWN_LEDGER", in_the_way / "spending.jsonl")
+
+    stop = run_command(monkeypatch, "How many?")
+
+    assert stop.startswith(f"{in_the_way} cannot be used: ")
+    assert stop.endswith(". Name another list with --spending.")
+
+
+@pytest.mark.parametrize("service", ["localhost:8000", "127.0.0.1:8000", "http://"])
+def test_an_address_without_http_says_how_to_write_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    service: str,
+) -> None:
+    monkeypatch.setenv(KEY_VARIABLE, FAKE_KEY)
+    spending = tmp_path / "spending.jsonl"
+    spending.touch()
+
+    stop = run_command(
+        monkeypatch,
+        "How many?",
+        f"--spending={spending}",
+        f"--service={service}",
+    )
+
+    assert stop == (
+        f"{service}: Write the address with http:// first,"
+        " such as http://127.0.0.1:8000."
+    )
+
+
 def test_the_command_stops_when_the_named_spending_file_is_missing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

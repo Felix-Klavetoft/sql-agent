@@ -12,6 +12,9 @@ from sql_agent.users import DEFAULT_USER, USER_HEADER
 
 ANSWER_SECONDS = 30
 HIGHEST_PORT = 65535
+NOT_AN_ADDRESS = (
+    "Write the address with http:// first, such as http://127.0.0.1:8000."
+)
 UNREACHABLE = "The SQL service cannot be reached."
 NOT_THE_SERVICE = "The answer is not one that the SQL service gives."
 
@@ -29,7 +32,10 @@ class Refusal(BaseModel):
 
 
 def http_client(url: str, user: str = DEFAULT_USER) -> httpx2.AsyncClient:
-    if (httpx2.URL(url).port or 0) > HIGHEST_PORT:
+    address = httpx2.URL(url)
+    if address.scheme not in {"http", "https"} or not address.host:
+        raise ServiceError(NOT_AN_ADDRESS)
+    if (address.port or 0) > HIGHEST_PORT:
         message = f"A port is at most {HIGHEST_PORT}."
         raise ServiceError(message)
     return httpx2.AsyncClient(
