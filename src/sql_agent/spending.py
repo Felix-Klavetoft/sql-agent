@@ -129,7 +129,8 @@ class Ledger:
             except ValidationError:
                 reason = (
                     f"{self.path} is not a list of what has been spent."
-                    f" Line {number} is not a record of a cost."
+                    f" Line {number} is not a record of a cost. Correct that line,"
+                    " or remove it to go on without its cost."
                 )
                 raise SpendingFileError(reason) from None
         return entries

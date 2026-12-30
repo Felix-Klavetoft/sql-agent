@@ -538,7 +538,7 @@ def test_the_saved_answers_in_the_repository_all_show() -> None:
     [
         (None, "cannot be read"),
         ("", "has no saved answers"),
-        ('{"question": 1}\n', "Line 1 of"),
+        ('\n{"question": 1}\n', "Line 2 of .* Remove that line to see the others"),
     ],
 )
 def test_a_file_without_saved_answers_stops_the_command(
@@ -554,6 +554,15 @@ def test_a_file_without_saved_answers_stops_the_command(
 
     with pytest.raises(SystemExit, match=problem):
         main()
+
+
+def test_a_blank_line_does_not_hide_the_saved_answers(tmp_path: Path) -> None:
+    path = tmp_path / "answers.jsonl"
+    first, *others = SAVED.read_bytes().splitlines(keepends=True)
+    path.write_bytes(b"".join([first, b"\n", *others, b"\r\n"]))
+
+    answers = [one.as_line() for one in read_answers(path)]
+    assert answers == [one.as_line() for one in read_answers(SAVED)]
 
 
 def run_page(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> str:

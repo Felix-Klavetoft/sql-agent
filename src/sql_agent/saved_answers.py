@@ -121,10 +121,15 @@ def read_answers(path: Path) -> list[SavedAnswer]:
         raise SavedAnswersError(message) from None
     answers: list[SavedAnswer] = []
     for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
         try:
             answers.append(SavedAnswer.model_validate_json(line))
         except ValidationError:
-            message = f"Line {number} of {path} is not a saved answer."
+            message = (
+                f"Line {number} of {path} is not a saved answer."
+                " Remove that line to see the others."
+            )
             raise SavedAnswersError(message) from None
     if not answers:
         message = f"{path} has no saved answers."
