@@ -39,6 +39,7 @@ jobs:
         if: always()
         run: |
           pkill -KILL -f -- "--name=$INTEGRATION_CONTAINER" || true
+          pkill -KILL -f -- "--project-name=$INTEGRATION_CONTAINER-closed" || true
           podman rm --force --volumes --ignore "$INTEGRATION_CONTAINER"
       - name: remove the closed setup
         if: always()
