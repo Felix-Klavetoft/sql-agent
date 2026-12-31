@@ -135,7 +135,6 @@ NUMBER = re.compile(
     re.VERBOSE | re.IGNORECASE,
 )
 ONLY_TIMES = re.compile(TIMES, re.VERBOSE)
-WORD_BEFORE = re.compile(r"([^\W\d_]+)\s+$")
 THOUSANDS = re.compile(r"[,'\u2019 \u00a0\u202f](?=\d{3}(?!\d))")
 OTHER_NUMBERS = frozenset({"Nl", "No"})
 LIST_NUMBER = re.compile(r"\s*(\d{1,4})[.)]\s")
@@ -183,6 +182,22 @@ def is_money_or_percent(unit: str) -> bool:
     return unit_of(unit) in MONEY_AND_PERCENT
 
 
+def word_before(text: str, end: int) -> str:
+    after_word = end
+    while after_word and text[after_word - 1].isspace():
+        after_word -= 1
+    if after_word == end:
+        return ""
+    start = after_word
+    while start and is_letter(text[start - 1]):
+        start -= 1
+    return text[start:after_word]
+
+
+def is_letter(character: str) -> bool:
+    return character.isalnum() and not character.isdecimal()
+
+
 def number_keys(found: re.Match[str]) -> Iterator[tuple[str, str]]:
     number = found["number"].casefold()
     value = WORDS.get(number, number)
@@ -196,8 +211,7 @@ def number_keys(found: re.Match[str]) -> Iterator[tuple[str, str]]:
     unit = unit_of(found["currency"]) or after
     if unit:
         yield value, unit
-    word = WORD_BEFORE.search(found.string, 0, found.start())
-    before = word[1].casefold() if word else ""
+    before = word_before(found.string, found.start()).casefold()
     if before and (before == "top" or not unit) and unit not in MONEY_AND_PERCENT:
         yield before, value
 

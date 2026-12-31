@@ -4,6 +4,7 @@ import socket
 import sys
 from contextlib import contextmanager
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from typing import Any
 lazy from collections.abc import Generator
@@ -19,7 +20,7 @@ from sql_agent import model_proxy, sql_service
 from sql_agent.agent import Model, ask
 from sql_agent.agent_program import DEFAULT_MODEL
 from sql_agent.handover import Answer, Filled
-from sql_agent.model_proxy import app_with_the_key, create_app
+from sql_agent.model_proxy import UNREACHABLE, app_with_the_key, create_app
 from sql_agent.service_client import SqlService
 from sql_agent.spending import Ledger
 from tests.test_agent import (
@@ -186,6 +187,37 @@ def test_every_form_that_the_agents_program_sends_is_passed_on(
         "tool_use",
     }
     assert '"a_new_number": 1' in api.model_requests[-1].body
+
+
+@contextmanager
+def answer_with(raw: bytes) -> Generator[str]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["content-length"]))
+            self.wfile.write(raw)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.handle_request)
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_port}"
+        thread.join()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"HTTP/1.1 401 X\r\ncontent-encoding: gzip\r\ncontent-length: 4\r\n\r\ntext",
+        b"HTTP/1.1 529 X\r\ncontent-length: 9\r\n\r\ntext",
+    ],
+    ids=["not decoded", "broken off"],
+)
+def test_an_error_that_cannot_be_read_gets_the_proxys_own_message(raw: bytes) -> None:
+    with answer_with(raw) as address:
+        proxy = TestClient(create_app(KEY, address))
+        answer = proxy.post("/v1/messages", json=QUESTION)
+
+    assert answer.status_code == 502
+    assert answer.json()["error"]["message"] == UNREACHABLE
 
 
 def test_an_error_that_repeats_the_key_is_shown_without_it() -> None:

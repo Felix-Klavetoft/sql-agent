@@ -26,6 +26,8 @@ The agent has no tools for files, a shell or the web, see [agent.md](agent.md#li
 
 Each container also runs as an ordinary user, with a file system that it cannot write to apart from its own volumes, `/tmp`, `/dev/shm` and, for the database, `/run/postgresql`. What is in `/tmp` and `/dev/shm` is only in memory. It has no special rights and cannot get new ones, and it has at most 100 processes and 512 MB of memory. `agent` and `page` have 1 GB each. The images that these build on are pinned by their checksums.
 
+`service` and `page` start again when their program is killed or ends with an error. The records of the queries and the answers on the page were only in memory, so they are then gone.
+
 `agent` and `page` run in an image with the Claude Agent SDK and the program that comes with it. `service`, `proxy` and `door` run in another image, which has neither.
 
 ### What the proxy passes on
@@ -134,7 +136,7 @@ podman image prune --all
 
 One test stops the first start of the database halfway, starts it again and reads a view as `agent_reader`.
 
-Without root, all containers of one user share one program for their way out, `slirp4netns`. A GitHub runner ends the programs that a job leaves behind. On a computer that runs several jobs, it can end that one while the containers of another job still use it. The test of what each container reaches then fails, since not even the proxy reaches the computer. The tests therefore start Podman so that the runner does not end it with their own job. Another job on the same computer can still end it. The checks of this repository get a new machine from GitHub for each job.
+Without root, all containers of one user share one program for their way out, `slirp4netns`. A GitHub runner ends the programs that a job leaves behind, and has ended that one while the containers of another job still used it. The test then fails, since not even the proxy reaches the computer. The tests therefore start Podman so that the runner does not end it with their own job. Another project's job on the same computer can still end it.
 
 One test has a stand-in for the model that only does harm. It asks for writes, restricted tables, PostgreSQL's system tables and files, several statements in one query, a shell, files, web pages and tools that do not exist. It also obeys the orders that some notes in the sample data give. The test checks that each of these calls failed, that the whole database is the same afterwards, and that no restricted value, password or key is on the screen, in the logs or in the bodies of the requests that the stand-in received. The key does reach the stand-in, in the header where the proxy puts it. Another test asks one of these questions on the page, and checks that a request from another website is refused.
 

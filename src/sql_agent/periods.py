@@ -22,7 +22,7 @@ ORDINALS = ("first", "second", "third", "fourth")
 AMOUNT = "\0"
 PERIOD_PLACE = "\1"
 OTHER_PLACE = "\2"
-PLACE = re.compile(rf"\w*{PERIOD_PLACE}")
+PLACE = re.compile(rf"(?<!\w)\w*+{PERIOD_PLACE}")
 WRITTEN = re.compile(
     rf"""
     (?<![\w.,$\u00a3\u00a5\u20ac])
@@ -49,7 +49,7 @@ END_OF_CLAUSE = re.compile(
 )
 ANOTHER_PERIOD_AFTER = re.compile(
     r"\b(?:since|after|before|until|till|to|from|than|with|against|unlike|as\sof)\s"
-    r"(?:(?:the|in|that|of|all|same|month|quarter|year)\s)*$",
+    r"(?:(?:the|in|that|of|all|same|month|quarter|year)\s)*\n?",
     re.IGNORECASE,
 )
 ANOTHER_ROW_AFTER = re.compile(
@@ -63,6 +63,7 @@ class Mention(NamedTuple):
     end: int
     text: str
     period: Period
+    is_another: bool
 
 
 def parts_of_month(month: int) -> Period:
@@ -141,12 +142,18 @@ def of_text(text: str) -> Period:
 
 
 def mentions(line: str, places: Iterable[tuple[str, Period]]) -> list[Mention]:
+    others = {found.end() for found in ANOTHER_PERIOD_AFTER.finditer(line)}
+
+    def mention(found: re.Match[str], text: str, period: Period) -> Mention:
+        start, end = found.span()
+        return Mention(start, end, text, period, start in others)
+
     written = [
-        Mention(found.start(), found.end(), found[0], of_match(found))
+        mention(found, found[0], of_match(found))
         for found in WRITTEN.finditer(line)
     ]
     placed = [
-        Mention(found.start(), found.end(), text, period)
+        mention(found, text, period)
         for found, (text, period) in zip(PLACE.finditer(line), places, strict=True)
     ]
     return sorted([*written, *placed])
@@ -185,7 +192,7 @@ def other_period(
     if (
         (after.keys() & own.keys() and not differ(after, own))
         or ANOTHER_ROW_AFTER.search(line, before[0].end, at)
-        or any(ANOTHER_PERIOD_AFTER.search(line, 0, one.start) for one in before)
+        or any(one.is_another for one in before)
     ):
         return None
     return ", ".join(mention.text for mention in before)

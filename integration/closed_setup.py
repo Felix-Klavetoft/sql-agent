@@ -66,7 +66,7 @@ class ClosedSetup:
                 async with asyncio.timeout(seconds):
                     output, _ = await process.communicate()
             finally:
-                if process.returncode is None:
+                if sys.platform != "win32" and process.returncode is None:
                     os.killpg(process.pid, signal.SIGKILL)
                     await process.wait()
             return process.returncode, output.decode()

@@ -19,8 +19,8 @@ class QueryRecord(BaseModel):
 
 
 class Kept(NamedTuple):
-    record: QueryRecord
-    size: int
+    text: bytes
+    timer: asyncio.TimerHandle
 
 
 class RecordStore:
@@ -37,17 +37,19 @@ class RecordStore:
         self.size = 0
 
     def add(self, record: QueryRecord) -> None:
-        size = len(record.model_dump_json().encode())
-        self.kept[record.id] = Kept(record, size)
-        self.size += size
+        text = record.model_dump_json().encode()
+        loop = asyncio.get_running_loop()
+        timer = loop.call_later(self.seconds, self.remove, record.id)
+        self.kept[record.id] = Kept(text, timer)
+        self.size += len(text)
         while len(self.kept) > self.max_records or self.size > self.max_bytes:
             self.remove(next(iter(self.kept)))
-        asyncio.get_running_loop().call_later(self.seconds, self.remove, record.id)
 
     def get(self, record_id: str) -> QueryRecord | None:
         kept = self.kept.get(record_id)
-        return kept.record if kept else None
+        return QueryRecord.model_validate_json(kept.text) if kept else None
 
     def remove(self, record_id: str) -> None:
         if kept := self.kept.pop(record_id, None):
-            self.size -= kept.size
+            kept.timer.cancel()
+            self.size -= len(kept.text)

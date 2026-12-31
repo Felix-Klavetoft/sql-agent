@@ -1,3 +1,4 @@
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
@@ -51,6 +52,10 @@ class SlowLedger(Ledger):
         super().write(run, case, event, usd)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows can put two appended lines in the same place",
+)
 def test_two_runs_cannot_both_take_the_last_dollar(tmp_path: Path) -> None:
     path = tmp_path / "spending.jsonl"
     path.write_bytes(EARLIER)

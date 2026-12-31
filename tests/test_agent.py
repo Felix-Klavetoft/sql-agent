@@ -34,7 +34,7 @@ from sql_agent.question_tools import (
     result_text,
 )
 from sql_agent.sample_data import BUSINESS_DATE, FIRST_DAY
-from sql_agent.service_client import SqlService
+from sql_agent.service_client import NoServiceError, SqlService
 from sql_agent.spending import Ledger, NoRoomError
 from sql_agent.sql_service import create_app
 from trials.agent_tools import FAKE_KEY, fake_model_access
@@ -415,6 +415,26 @@ def test_a_query_that_the_service_did_not_run_counts_as_failed() -> None:
     asyncio.run(tools.answer_query(COUNT))
     asyncio.run(tools.answer_query(COUNT))
     assert tools.queries_left() == 0
+
+
+NOT_CODED = httpx2.ByteStream(b"plain text")
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "zstd"])
+def test_an_answer_that_cannot_be_decoded_is_not_from_the_service(
+    encoding: str,
+) -> None:
+    def garble(_: httpx2.Request) -> httpx2.Response:
+        coded = {"content-encoding": encoding}
+        return httpx2.Response(200, headers=coded, stream=NOT_CODED)
+
+    http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(garble),
+        base_url="http://service",
+    )
+
+    with pytest.raises(NoServiceError, match="not one that the SQL service gives"):
+        asyncio.run(SqlService(http).views())
 
 
 def names(rows: int, *, cut: bool = False) -> Result:

@@ -1,4 +1,5 @@
 import json
+import socket
 import stat
 import sys
 lazy from pathlib import Path
@@ -9,7 +10,12 @@ from fastapi.testclient import TestClient
 from sql_agent.query_check import MAX_CHARACTERS
 from sql_agent.sql_service import app, create_app
 from sql_agent.usage_log import QueryLine, UsageLog
-from sql_agent.users import USER_HEADER
+from sql_agent.users import (
+    USER_HEADER,
+    USERS_PER_HOUR,
+    QueryCount,
+    TooManyQueriesError,
+)
 
 SERVICE = "http://127.0.0.1:8000"
 
@@ -80,6 +86,24 @@ def test_a_name_that_is_not_its_own_gets_no_answer(host: str, status: int) -> No
     assert client.get("/healthz", headers=headers).status_code == status
 
 
+@pytest.mark.parametrize("host", ["a..b", "a" * 70, "\udcff"])
+def test_a_host_name_that_cannot_exist_says_that_the_database_is_not_reached(
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+) -> None:
+    def look_up(name: str, *_given: object, **_options: object) -> None:
+        name.encode("idna")
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+    monkeypatch.setenv("PGHOST", host)
+    client = TestClient(app, SERVICE)
+
+    answer = client.post("/queries", json={"sql": "SELECT 1"})
+
+    assert answer.status_code == 503
+    assert answer.json() == {"detail": "The database cannot be reached."}
+
+
 def test_an_unknown_record_is_not_found() -> None:
     assert TestClient(app, SERVICE).get("/queries/unknown").status_code == 404
 
@@ -92,6 +116,19 @@ def send(client: TestClient, sql: str, user: str) -> int:
 def logged(folder: Path) -> list[QueryLine]:
     lines = (folder / "queries.jsonl").read_text().splitlines()
     return [QueryLine.model_validate_json(line) for line in lines]
+
+
+def test_made_up_names_have_a_limit_and_take_nothing_from_a_user() -> None:
+    count = QueryCount(per_hour=2)
+    count.add("anna")
+    for number in range(USERS_PER_HOUR - 1):
+        count.add(f"made-up-{number}")
+
+    with pytest.raises(TooManyQueriesError, match="1,000 users"):
+        count.add("one-more")
+    count.add("anna")
+    with pytest.raises(TooManyQueriesError, match="This user has sent 2 queries"):
+        count.add("anna")
 
 
 def test_one_user_at_the_limit_does_not_stop_another() -> None:

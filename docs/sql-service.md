@@ -31,7 +31,7 @@ The descriptions are the comments in [database/3-views.sql](../database/3-views.
 | 404 | There is no such view or record |
 | 413 | The body is longer than 100,000 bytes. The service stops reading at the part that passes the limit |
 | 422 | The body is not JSON with a text in `sql`, or the text is longer than 5,000 characters. Or the user's name has another form |
-| 429 | The user has sent 1,000 queries in the last hour. The query did not run and has no record |
+| 429 | The user has sent 1,000 queries in the last hour, or the user is new and 1,000 others have sent queries in that hour. The query did not run and has no record |
 | 503 | The database cannot be reached or did not describe its views, or none of the service's 4 places was free within 5 seconds. The query did not run and has no record |
 
 ## The record
@@ -59,7 +59,7 @@ The last three have a `message`. An error from PostgreSQL also has its five-char
 
 | Limit | Value | What it covers |
 | --- | --- | --- |
-| Work | 5,000 characters, and 50,000 when it is written out | What a query may ask for. [query-check.md](query-check.md#how-much-a-query-may-do) says how it is counted |
+| Work | 5,000 characters, 1,664 columns in each `SELECT`, and 50,000 characters when it is written out | What a query may ask for. [query-check.md](query-check.md#how-much-a-query-may-do) says how it is counted |
 | Time | 10 seconds | Running one query and reading its rows. The service then asks PostgreSQL to cancel the query, and answers at most 3 seconds later. It also sets PostgreSQL's `statement_timeout` to 12 seconds, as a second layer |
 | Rows | 1,000 | One result. A longer result is cut, and `cut` is `true` |
 | Bytes | 1,000,000 | The rows of one result, as the JSON text that the answer has. The row that passes the limit is left out, and `cut` is `true`. A single row that is too wide gives a cut result without rows |
@@ -67,7 +67,8 @@ The last three have a `message`. An error from PostgreSQL also has its five-char
 | Temporary files | 64 MiB | What one connection has on disk at the same time |
 | Places | 4 | Queries that run at once in this service. Another query waits for at most 5 seconds. PostgreSQL accepts 8 connections for the role |
 | Queries of one user | 1,000 in an hour | Every query that the service takes, also one that is rejected or does not run. The count is in the service's memory, so it starts again from zero when the service restarts |
-| Records | An hour, 1,000 records and 50,000,000 bytes as JSON text | All records together, in the service's memory. When there is no room, the oldest record goes first |
+| Users | 1,000 in an hour | The names that the service counts queries for. A name that it already counts is still answered when there is no room for a new one |
+| Records | An hour, 1,000 records and 50,000,000 bytes as JSON text | All records together, in the service's memory, where each is kept as that text. When there is no room, the oldest record goes first |
 
 ### A query that PostgreSQL does not stop
 
@@ -99,7 +100,7 @@ The service opens a new connection for each query and closes it afterwards, also
 
 ## The password
 
-PostgreSQL's client library reads the password from the environment variable `PGPASSWORD`, or from the file that `PGPASSFILE` names. The service's own code never reads it. `PGHOST` and `PGPORT` say where the database is. The database `wholesaler` and the role `agent_reader` are fixed in the code.
+PostgreSQL's client library reads the password from the environment variable `PGPASSWORD`, or from the file that `PGPASSFILE` names. The service's own code never reads it. `PGHOST` and `PGPORT` say where the database is. The service sets the encoding, the form of dates and the time zone itself, so `PGCLIENTENCODING`, `PGDATESTYLE`, `PGTZ` and `PGOPTIONS` do not change a result. The database `wholesaler` and the role `agent_reader` are fixed in the code.
 
 ## The usage log
 

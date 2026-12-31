@@ -1,3 +1,5 @@
+import contextlib
+import time
 from datetime import UTC, datetime
 lazy from collections.abc import Sequence
 
@@ -995,6 +997,23 @@ def test_a_period_or_a_number_from_the_question_needs_no_place(
         assert read(handover, tools) == Filled(handover)
 
 
+@pytest.mark.parametrize("text", ["{}", "{ }{}", "{1.1.note}"])
+def test_a_text_that_is_empty_when_it_is_filled_in_is_refused(
+    service: SqlService,
+    text: str,
+) -> None:
+    tools = QuestionTools(service, [record([("note", "text")], (" \n\u00a0",))])
+
+    for handover in (
+        answer(text),
+        Answer(answer="Yes.", assumptions=("None.", text)),
+        QuestionBack(question=text),
+        NoAnswer(reason=text),
+    ):
+        with pytest.raises(HandoverError, match="cannot be shown"):
+            read(handover, tools)
+
+
 @pytest.mark.parametrize(
     ("text", "loose"),
     [
@@ -1116,3 +1135,23 @@ def test_the_cells_that_the_answer_cites_are_kept(tools: QuestionTools) -> None:
         Cell(1, 1, "revenue"),
         Cell(1, None, "total"),
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 1_000 + " 1" * 500,
+        "a" * 50_000 + " {2.1.quarter}",
+        "2025 " * 8_000 + "{2.1.amount currency}",
+    ],
+    ids=["numbers after letters", "a place after letters", "a place after periods"],
+)
+def test_a_long_text_is_checked_in_step_with_its_length(
+    text: str,
+    tools: QuestionTools,
+) -> None:
+    start = time.process_time()
+    with contextlib.suppress(HandoverError):
+        read(answer(text), tools)
+
+    assert time.process_time() - start < 0.5

@@ -2,10 +2,12 @@ import argparse
 import asyncio
 import errno
 import logging
+import re
 import socket
 import sys
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from http import HTTPStatus
 from importlib.resources import files
 from pathlib import Path
@@ -52,6 +54,7 @@ from sql_agent.spending import Ledger, SpendingFileError
 lazy from sql_agent.markup import Part
 
 LAST_PORT = 65_535
+SAVED_NUMBER = re.compile(r"\d{1,9}")
 READING = frozenset({"GET", "HEAD"})
 MAX_FORM_BYTES = 40_000
 KEPT_QUESTIONS = 10
@@ -78,11 +81,17 @@ FILES = {
 logger = logging.getLogger(__name__)
 
 type Ask = Callable[[Typed], Awaitable[Reply]]
-type Kept = tuple[Typed, asyncio.Task[Reply]]
+type Ending = AnswerAsText | Part
+type Kept = tuple[Typed, asyncio.Task[Ending]]
 
 
 class Reply(NamedTuple):
     asked: Asked
+    cost: str
+
+
+class AnswerAsText(NamedTuple):
+    line: bytes
     cost: str
 
 
@@ -135,8 +144,8 @@ async def guard(
 
 def not_found_page() -> HTMLResponse:
     text = (
-        "There is no such page. An answer is kept for an hour at most, and only while"
-        " the program runs."
+        f"There is no such page. The last {KEPT_QUESTIONS} answers are kept, for an"
+        " hour at most, and only while the program runs."
     )
     back = t'<a href="/">Go to the start</a>'
     content = message("not-asked", "Not found", text, back)
@@ -190,7 +199,7 @@ def saved_app(answers: Sequence[SavedAnswer]) -> FastAPI:
 
     @app.get("/saved/{number}")
     def saved(number: str) -> HTMLResponse:
-        return show(int(number) if number.isdecimal() else 0)
+        return show(int(number) if SAVED_NUMBER.fullmatch(number) else 0)
 
     def show(number: int) -> HTMLResponse:
         if not 1 <= number <= len(answers):
@@ -238,7 +247,7 @@ class Questions:
             )
             raise FormError(HTTPStatus.CONFLICT, problem, typed)
         name = token_urlsafe()
-        task = asyncio.ensure_future(self.ask(typed))
+        task = asyncio.ensure_future(ending(self.ask, typed))
         self.kept[name] = typed, task
         while len(self.kept) > KEPT_QUESTIONS:
             del self.kept[next(iter(self.kept))]
@@ -252,18 +261,26 @@ class Questions:
                 await task
 
 
-def ended(typed: Typed, task: asyncio.Task[Reply]) -> Part:
-    error = task.exception()
-    if error is None:
-        reply = task.result()
-        return answered(typed.question, reply.asked, reply.cost)
-    if isinstance(error, NotAskedError):
+async def ending(ask: Ask, typed: Typed) -> Ending:
+    try:
+        asked, cost = await ask(typed)
+        answer = SavedAnswer.of(asked, typed.question, datetime.now(UTC), None)
+        return AnswerAsText(answer.as_line().encode(), cost)
+    except NotAskedError as error:
         return message("not-asked", "Not asked", str(error))
-    if isinstance(error, UnwantedToolsError):
+    except UnwantedToolsError as error:
         return message("stopped", "Stopped without an answer", str(error))
-    logger.error("the question could not be answered", exc_info=error)
-    text = "The program failed. Its log says why, in the terminal where it runs."
-    return message("stopped", "Stopped without an answer", text)
+    except Exception:
+        logger.exception("the question could not be answered")
+        text = "The program failed. Its log says why, in the terminal where it runs."
+        return message("stopped", "Stopped without an answer", text)
+
+
+def ended(typed: Typed, end: Ending) -> Part:
+    if isinstance(end, AnswerAsText):
+        asked = SavedAnswer.model_validate_json(end.line).asked()
+        return answered(typed.question, asked, end.cost)
+    return end
 
 
 def live_app(ask: Ask, ledger: Ledger) -> FastAPI:
@@ -301,7 +318,7 @@ def live_app(ask: Ask, ledger: Ledger) -> FastAPI:
         if not task.done():
             content = working(typed.question)
             return html("Working on it", content, HTTPStatus.ACCEPTED)
-        return html(typed.question, [form(typed), ended(typed, task)])
+        return html(typed.question, [form(typed), ended(typed, task.result())])
 
     return app
 

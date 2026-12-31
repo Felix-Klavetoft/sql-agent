@@ -356,6 +356,8 @@ def test_ctrl_c_stops_a_question_and_keeps_its_dollar(
     terminal: Terminal,
     log_folder: Path,
 ) -> None:
+    assert sys.platform != "win32"
+
     def press_ctrl_c() -> None:
         signal.pthread_kill(main_thread().ident or 0, signal.SIGINT)
         time.sleep(30)

@@ -163,6 +163,7 @@ def test_interrupt_leaves_the_whole_reservation_as_spent(
     ledger: Ledger,
     request: pytest.FixtureRequest,
 ) -> None:
+    assert sys.platform != "win32"
     earlier = signal.signal(signal.SIGINT, signal.default_int_handler)
     request.addfinalizer(partial(signal.signal, signal.SIGINT, earlier))
     main_thread = threading.get_ident()

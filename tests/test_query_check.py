@@ -1,6 +1,8 @@
 import io
 import re
 import sys
+import time
+import tracemalloc
 from pathlib import Path
 from traceback import format_exception
 from typing import NamedTuple
@@ -10,6 +12,7 @@ import pytest
 
 from evaluation.questions import AskedBack, Set, WithAnswer, questions_in
 from sql_agent import query_check
+from sql_agent.column_origins import column_origins
 from sql_agent.query_check import (
     MAX_CHARACTERS,
     SCHEMA,
@@ -605,6 +608,54 @@ GROWING = (
 @pytest.mark.parametrize("sql", GROWING)
 def test_a_short_query_that_grows_too_much_is_rejected(sql: str) -> None:
     assert str(rejection(sql)).startswith("The query does too much for each row.")
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [["*"] * 400, ["*"] * 60 + ["x"] * 300],
+    ids=["merged by USING", "looked up by name"],
+)
+def test_many_columns_that_give_few_are_read_once(columns: list[str]) -> None:
+    query = (
+        "WITH a (x) AS (SELECT 1 AS y), b AS (SELECT TEN FROM a),"
+        " c AS (SELECT TEN, TEN, TEN, TEN FROM b)"
+        " SELECT COLUMNS FROM c JOINS CROSS JOIN c AS t JOIN a USING (x)"
+    )
+    joins = " ".join(f"CROSS JOIN c AS t{number}" for number in range(38))
+    query = (
+        query.replace("TEN", ", ".join("*" * 10))
+        .replace("COLUMNS", ",".join(columns))
+        .replace("JOINS", joins)
+    )
+
+    start = time.process_time()
+    check_query(query)
+    column_origins(query, ("x",))
+
+    assert time.process_time() - start < 0.5
+
+
+def test_a_select_with_too_many_columns_is_rejected_before_they_are_written_out() -> (
+    None
+):
+    check_query(f"SELECT {','.join(['1'] * 1664)}")
+    many_stars = (
+        "WITH a AS (SELECT STARS FROM orders AS b, orders AS c)"
+        " SELECT STARS FROM COPIES"
+    )
+    many_stars = many_stars.replace("STARS", ",".join("*" * 40)).replace(
+        "COPIES",
+        ",".join(f"a AS a{number}" for number in range(100)),
+    )
+    tracemalloc.start()
+    try:
+        reason = str(rejection(many_stars))
+        _, most_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert most_bytes < 5_000_000
+    assert reason == "A SELECT can give at most 1,664 columns."
 
 
 JOINED = (

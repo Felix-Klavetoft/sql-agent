@@ -5,6 +5,7 @@ from collections import Counter, deque
 USER_HEADER = "X-User"
 DEFAULT_USER = "test-user"
 QUERIES_PER_HOUR = 1_000
+USERS_PER_HOUR = 1_000
 QUESTIONS_PER_DAY = 50
 USD_PER_DAY = 3.0
 USER_FORM = (
@@ -14,6 +15,10 @@ USER_FORM = (
 TOO_MANY_QUERIES = (
     "This user has sent {} queries in the last hour, and one user cannot send more."
     " Try again later."
+)
+TOO_MANY_USERS = (
+    f"{USERS_PER_HOUR:,} users have sent queries in the last hour, so no other user can"
+    " send one. Try again later."
 )
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
@@ -42,5 +47,8 @@ class QueryCount:
                 del self.in_the_last_hour[earlier]
         if self.in_the_last_hour[user] >= self.per_hour:
             raise TooManyQueriesError(TOO_MANY_QUERIES.format(self.per_hour))
+        is_new = user not in self.in_the_last_hour
+        if is_new and len(self.in_the_last_hour) >= USERS_PER_HOUR:
+            raise TooManyQueriesError(TOO_MANY_USERS)
         self.sent.append((now, user))
         self.in_the_last_hour[user] += 1

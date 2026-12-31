@@ -1,9 +1,12 @@
 import argparse
 import asyncio
+import gc
+import logging
 import re
 import socket
 import sys
 import time
+import tracemalloc
 from dataclasses import replace
 from datetime import UTC, datetime
 from html import escape
@@ -57,6 +60,7 @@ OWN = {"Origin": PAGE}
 FORM = {"question": "How many customers?", "user": "anna"}
 NOW = datetime(2026, 12, 28, 9, 30, tzinfo=UTC)
 HOSTILE = "\"'><script>alert(1)</script><a href=x onclick=y>"
+LONG_NUMBER = "9" * 5_000
 SIXTY = Result(columns=(Column(name="n", type="int8"),), rows=(("60",),), cut=False)
 
 
@@ -294,6 +298,40 @@ def test_only_the_latest_answers_are_kept(page: TestClient) -> None:
     assert page.get(addresses[1]).status_code == 200
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_finished_question_takes_no_more_memory_than_the_text_of_its_rows(
+    ledger: Ledger,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    fails: bool,
+) -> None:
+    caplog.set_level(logging.CRITICAL)
+    columns = tuple(Column(name=f"c{n}", type="text") for n in range(100))
+
+    async def ask_for_many_rows(_: Typed) -> Reply:
+        rows = tuple(tuple(f"{n:x}" for n in range(a, a + 100)) for a in range(500))
+        many = record(Result(columns=columns, rows=rows, cut=False))
+        if fails:
+            message = f"{len(many.sql)} characters"
+            raise RuntimeError(message)
+        return Reply(Asked(Stopped("No."), [many], 0.25), "Cost: $0.2500.")
+
+    with TestClient(live_app(ask_for_many_rows, ledger), PAGE) as page:
+        finished(page, ask(page))
+        tracemalloc.start()
+        try:
+            addresses = [ask(page) for _ in range(3) if not time.sleep(0.2)]
+            text = finished(page, addresses[-1])
+            gc.collect()
+            taken, _ = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+    assert (">256</td>" in text) is not fails
+    del text
+    assert taken < 3 * 500_000
+
+
 def test_an_answer_is_gone_after_its_time(
     page: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -384,6 +422,12 @@ def test_text_from_the_model_the_user_and_the_database_is_never_markup() -> None
     assert "onclick=y>" not in text
     assert text.count(escape(HOSTILE)) == 13
     assert "</a> [99]</p>" in text
+
+
+def test_a_long_number_in_brackets_is_shown_as_text() -> None:
+    reason = f"There is no row [{LONG_NUMBER}]."
+
+    assert reason in saved_page(Filled(NoAnswer(reason=reason)))
 
 
 def test_characters_that_steer_a_text_are_written_out() -> None:
@@ -530,6 +574,7 @@ def test_the_saved_answers_in_the_repository_all_show() -> None:
         assert f'<p class="asked">{escape(saved.question)}</p>' in text
     assert client.get(f"/saved/{len(answers) + 1}").status_code == 404
     assert client.get("/saved/0").status_code == 404
+    assert client.get(f"/saved/{LONG_NUMBER}").status_code == 404
     assert client.post("/questions", data=FORM, headers=OWN).status_code == 404
 
 

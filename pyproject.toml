@@ -18,8 +18,8 @@ dependencies = [
 ]
 
 [project.scripts]
-sql-agent = "sql_agent.command:main"
-sql-agent-page = "sql_agent.page_server:main"
+sql-agent = "sql_agent.start:ask"
+sql-agent-page = "sql_agent.start:show_the_page"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -48,6 +48,7 @@ name = "import-linter finds no module or package directly under sql_agent withou
 type = "layers"
 containers = ["sql_agent"]
 layers = [
+    "start",
     "page_server | sql_service | model_proxy | door",
     "command | page",
     "screen | saved_answers",

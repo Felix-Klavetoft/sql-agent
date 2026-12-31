@@ -1,7 +1,8 @@
 import re
 import sys
 from dataclasses import dataclass, replace
-from itertools import chain, repeat
+from functools import cached_property, reduce
+from itertools import chain, islice, repeat
 from types import MappingProxyType
 from typing import NamedTuple, NewType
 lazy from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
@@ -110,6 +111,7 @@ TYPES = Allowed(
 )
 MAX_CHARACTERS = 5_000
 MAX_WEIGHT = 50_000
+MAX_COLUMNS = 1_664
 DIGITS_OF_A_HEAVY_EXPONENT = len(str(MAX_WEIGHT)) + 1
 COLUMN_WEIGHT = 10
 EXPONENT = re.compile(r"[\s+-]*[\d_.]+[eE][+-]?([\d_]+)\s*", re.ASCII)
@@ -124,6 +126,7 @@ TOO_HEAVY = (
     f" its digits, and that is more than {MAX_WEIGHT} characters."
     " Use each calculated column in fewer places."
 )
+TOO_MANY_COLUMNS = f"A SELECT can give at most {MAX_COLUMNS:,} columns."
 NOT_A_NUMBER = (
     "Text from || or to_char cannot be cast to numeric."
     " extract gives a part of a date as a number."
@@ -311,7 +314,6 @@ VIEWS_HELP = (
     + "."
 )
 
-type Columns = tuple[Column, ...]
 CheckedQuery = NewType("CheckedQuery", str)
 
 
@@ -329,6 +331,18 @@ class Column(NamedTuple):
     size: Size
 
 
+@dataclass(frozen=True)
+class Columns:
+    each: tuple[Column, ...] = ()
+
+    @cached_property
+    def sizes(self) -> Mapping[str | None, Size]:
+        found: dict[str | None, Size] = {}
+        for name, size in self.each:
+            found[name] = larger(found[name], size) if name in found else size
+        return found
+
+
 class Reading(NamedTuple):
     columns: Columns
     weight: int = 0
@@ -339,10 +353,30 @@ class Relation(NamedTuple):
     columns: Columns
 
 
-class Source(NamedTuple):
+@dataclass(frozen=True)
+class Source:
     relations: tuple[Relation, ...] = ()
-    columns: Columns = ()
     weight: int = 0
+    shared: tuple[Column, ...] = ()
+    sides: tuple[Source, ...] = ()
+
+    @cached_property
+    def columns(self) -> tuple[Column, ...]:
+        return tuple(islice(self.columns_without(frozenset()), MAX_COLUMNS + 1))
+
+    def columns_without(self, merged: frozenset[str | None]) -> Iterator[Column]:
+        if not self.sides:
+            for relation in self.relations:
+                for column in relation.columns.each:
+                    if column.name not in merged:
+                        yield column
+            return
+        for column in self.shared:
+            if column.name not in merged:
+                yield column
+        merged |= {column.name for column in self.shared}
+        for side in self.sides:
+            yield from side.columns_without(merged)
 
 
 NOTHING = Source()
@@ -373,8 +407,7 @@ class Scope:
             relations = tuple(
                 r for level in self.levels() for r in level.source.relations
             )
-        sizes = [size for r in relations for size in sizes_of(column, r.columns)]
-        return largest(sizes) if sizes else None
+        return size_in(relations, column)
 
 
 def place(node: ast.Node | None) -> str:
@@ -427,31 +460,37 @@ def unknown_field(node: ast.Node, kind: Kind) -> str | None:
     return None
 
 
-def largest(sizes: Sequence[Size]) -> Size:
+def larger(one: Size, other: Size) -> Size:
     return Size(
-        max(size.weight for size in sizes),
-        any(size.is_joined_text for size in sizes),
+        max(one.weight, other.weight),
+        one.is_joined_text or other.is_joined_text,
     )
 
 
-def sizes_of(name: str, columns: Columns) -> list[Size]:
-    return [column.size for column in columns if column.name == name]
+def size_in(relations: Iterable[Relation], column: str) -> Size | None:
+    every = (relation.columns.sizes for relation in relations)
+    found = [sizes[column] for sizes in every if column in sizes]
+    return reduce(larger, found) if found else None
 
 
 def renamed(columns: Columns, names: Sequence[str]) -> Columns:
     if not names:
         return columns
     names_or_none = chain(names, repeat(None))
-    return tuple(
-        Column(name, column.size)
-        for name, column in zip(names_or_none, columns, strict=False)
+    return Columns(
+        tuple(
+            Column(name, column.size)
+            for name, column in zip(names_or_none, columns.each, strict=False)
+        ),
     )
 
 
 def united(left: Columns, right: Columns) -> Columns:
-    return tuple(
-        Column(one.name, largest((one.size, other.size)))
-        for one, other in zip(left, right, strict=False)
+    return Columns(
+        tuple(
+            Column(one.name, larger(one.size, other.size))
+            for one, other in zip(left.each, right.each, strict=False)
+        ),
     )
 
 
@@ -462,14 +501,11 @@ def read_query(statement: ast.Node | None, outer: Scope) -> Reading:
     require_known(statement, CLAUSES)
     scope = read_with(statement.withClause, Scope(NOTHING, outer, outer.with_queries))
     if statement.op == SetOperation.SETOP_NONE:
-        found = (read_from_item(item, scope) for item in statement.fromClause or ())
-        scope = replace(scope, source=side_by_side(found))
-        columns = tuple(
-            column
-            for target in statement.targetList or ()
-            for column in read_target(target, scope)
-        )
-        weight = scope.source.weight + sum(column.size.weight for column in columns)
+        items = (read_from_item(item, scope) for item in statement.fromClause or ())
+        scope = replace(scope, source=side_by_side(items))
+        found = (read_target(target, scope) for target in statement.targetList or ())
+        columns = limited(tuple(islice(chain.from_iterable(found), MAX_COLUMNS + 1)))
+        weight = scope.source.weight + sum(size.weight for _, size in columns.each)
     else:
         left = read_query(statement.larg, scope)
         right = read_query(statement.rarg, scope)
@@ -501,6 +537,12 @@ def read_query(statement: ast.Node | None, outer: Scope) -> Reading:
     return Reading(columns, weight)
 
 
+def limited(columns: tuple[Column, ...]) -> Columns:
+    if len(columns) > MAX_COLUMNS:
+        raise QueryRejectedError(TOO_MANY_COLUMNS)
+    return Columns(columns)
+
+
 def read_with(clause: ast.WithClause | None, scope: Scope) -> Scope:
     if clause is None:
         return scope
@@ -516,20 +558,22 @@ def read_with(clause: ast.WithClause | None, scope: Scope) -> Scope:
 
 
 def side_by_side(items: Iterable[Source]) -> Source:
-    all_items = NOTHING
+    sides: list[Source] = []
+    taken: set[tuple[str, ...]] = set()
     for found in items:
-        taken = {name for relation in all_items.relations for name in relation.names}
-        if any(relation.names & taken for relation in found.relations):
+        names = {name for relation in found.relations for name in relation.names}
+        if names & taken:
             message = (
                 "Two relations in FROM have the same name. Give each its own alias."
             )
             raise QueryRejectedError(message)
-        all_items = Source(
-            all_items.relations + found.relations,
-            all_items.columns + found.columns,
-            all_items.weight + found.weight,
-        )
-    return all_items
+        taken |= names
+        sides.append(found)
+    return Source(
+        tuple(chain.from_iterable(side.relations for side in sides)),
+        sum(side.weight for side in sides),
+        sides=tuple(sides),
+    )
 
 
 def read_from_item(item: ast.Node | None, scope: Scope) -> Source:
@@ -540,7 +584,7 @@ def read_from_item(item: ast.Node | None, scope: Scope) -> Source:
         case ast.RangeSubselect():
             read = read_query(item.subquery, scope)
             relation = with_alias(Relation(frozenset(), read.columns), item.alias)
-            return Source((relation,), relation.columns, read.weight)
+            return Source((relation,), read.weight)
         case ast.RangeVar():
             return read_relation(item, scope)
         case _:
@@ -551,18 +595,15 @@ def read_from_item(item: ast.Node | None, scope: Scope) -> Source:
 def read_join(join: ast.JoinExpr, scope: Scope) -> Source:
     sides = [read_from_item(side, scope) for side in (join.larg, join.rarg)]
     both = side_by_side(sides)
-    shared: Columns = ()
+    shared: list[Column] = []
     weight = both.weight + check(join.quals, replace(scope, source=both)).weight
     for name in text_of(join.usingClause):
-        sizes = [sizes_of(name, side.columns) for side in sides]
-        if not all(sizes):
+        left, right = (size_in(side.relations, name) for side in sides)
+        if left is None or right is None:
             raise no_such_column(join)
-        compared = [largest(each) for each in sizes]
-        shared += (Column(name, largest(compared)),)
-        weight += 1 + sum(size.weight for size in compared)
-    names = {column.name for column in shared}
-    others = (column for column in both.columns if column.name not in names)
-    return Source(both.relations, (*shared, *others), weight)
+        shared.append(Column(name, larger(left, right)))
+        weight += 1 + left.weight + right.weight
+    return replace(both, weight=weight, shared=tuple(shared))
 
 
 def read_relation(item: ast.RangeVar, scope: Scope) -> Source:
@@ -572,12 +613,13 @@ def read_relation(item: ast.RangeVar, scope: Scope) -> Source:
         read = scope.with_queries[name]
     elif item.schemaname in {None, SCHEMA} and name in VIEWS:
         names = frozenset({(name,), (SCHEMA, name)})
-        read = Reading(tuple(Column(n, Size(COLUMN_WEIGHT)) for n in VIEWS[name]))
+        columns = tuple(Column(n, Size(COLUMN_WEIGHT)) for n in VIEWS[name])
+        read = Reading(Columns(columns))
     else:
         message = f"There is no such view{place(item)}. {VIEWS_HELP}"
         raise QueryRejectedError(message)
     relation = with_alias(Relation(names, read.columns), item.alias)
-    return Source((relation,), relation.columns, read.weight)
+    return Source((relation,), read.weight)
 
 
 def with_alias(relation: Relation, alias: ast.Alias | None) -> Relation:
@@ -588,7 +630,7 @@ def with_alias(relation: Relation, alias: ast.Alias | None) -> Relation:
     return Relation(frozenset({(alias.aliasname or "",)}), columns)
 
 
-def read_target(target: ast.ResTarget, scope: Scope) -> Columns:
+def read_target(target: ast.ResTarget, scope: Scope) -> Iterable[Column]:
     require_known(target, CLAUSES)
     match target.val:
         case ast.ColumnRef(fields=(*_, ast.A_Star())):
@@ -597,7 +639,7 @@ def read_target(target: ast.ResTarget, scope: Scope) -> Columns:
             if not relations:
                 raise no_such_column(target.val)
             if name:
-                return tuple(column for r in relations for column in r.columns)
+                return chain.from_iterable(r.columns.each for r in relations)
             return scope.source.columns
         case _:
             size = check(target.val, scope)
@@ -688,7 +730,7 @@ def check_itself(node: ast.Node, scope: Scope) -> Size:
             if node.operName:
                 require_listed(node.operName, OPERATORS, node)
             read = read_query(node.subselect, scope)
-            joined = any(column.size.is_joined_text for column in read.columns)
+            joined = any(size.is_joined_text for _, size in read.columns.each)
             return Size(read.weight, joined)
         case _:
             pass
@@ -775,6 +817,8 @@ def main() -> None:
         check_query(sys.stdin.read())
     except QueryRejectedError as error:
         sys.exit(f"rejected: {error}")
+    except KeyboardInterrupt:
+        sys.exit("Stopped.")
     sys.stdout.write("accepted\n")
 
 

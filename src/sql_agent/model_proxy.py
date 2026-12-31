@@ -171,6 +171,11 @@ async def chunks(answer: httpx2.Response) -> AsyncIterator[bytes]:
             yield chunk
 
 
+async def whole(answer: httpx2.Response) -> bytes:
+    async with aclosing(answer):
+        return await answer.aread()
+
+
 def create_app(key: str, address: str = MODEL_API) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
@@ -205,14 +210,15 @@ def create_app(key: str, address: str = MODEL_API) -> FastAPI:
         )
         try:
             answer = await http.send(passed_on, stream=True)
-        except httpx2.TransportError:
+            refusal = None if answer.is_success else await whole(answer)
+        except httpx2.TransportError, httpx2.DecodingError:
             return error(HTTPStatus.BAD_GATEWAY, UNREACHABLE)
         headers = {
             name: answer.headers[name] for name in SENT_BACK if name in answer.headers
         }
-        if answer.is_success:
+        if refusal is None:
             return StreamingResponse(chunks(answer), answer.status_code, headers)
-        text = (await answer.aread()).replace(key.encode(), b"[the key]")
+        text = refusal.replace(key.encode(), b"[the key]")
         return Response(text, answer.status_code, headers)
 
     return app

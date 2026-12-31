@@ -173,6 +173,32 @@ def test_a_result_is_exact_and_the_record_gives_it_again(client: TestClient) -> 
     assert client.get(f"/queries/{record['id']}").json() == record
 
 
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("PGCLIENTENCODING", "LATIN1"),
+        ("PGCLIENTENCODING", "SQL_ASCII"),
+        ("PGDATESTYLE", "SQL, DMY"),
+        ("PGTZ", "Asia/Tokyo"),
+        ("PGOPTIONS", "-c DateStyle=German -c TimeZone=Asia/Tokyo"),
+    ],
+)
+def test_the_environment_does_not_change_a_result(
+    monkeypatch: pytest.MonkeyPatch,
+    client: TestClient,
+    variable: str,
+    value: str,
+) -> None:
+    monkeypatch.setenv(variable, value)
+    answer = ask(
+        client,
+        "SELECT 'Café' AS \"né\", DATE '01/02/2026' AS day,"
+        " date_trunc('day', DATE '2026-01-02') AS start",
+    )
+    assert answer["columns"][0]["name"] == "né"
+    assert answer["rows"] == [["Café", "2026-01-02", "2026-01-02 00:00:00+00"]]
+
+
 def test_an_empty_result_has_its_columns(client: TestClient) -> None:
     answer = ask(client, "SELECT name FROM customers WHERE id = 0")
     assert answer["columns"] == [{"name": "name", "type": "text"}]

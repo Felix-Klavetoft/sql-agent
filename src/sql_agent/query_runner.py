@@ -26,6 +26,7 @@ GIVE_UP_ON_A_SILENT_CONNECTION = (
 )
 START_THAT_POSTGRESQL_CAN_LOG = 100
 DECLARE = "DECLARE result NO SCROLL CURSOR FOR ".ljust(START_THAT_POSTGRESQL_CAN_LOG)
+SAME_TEXTS_EVERYWHERE = b"SET DateStyle TO ISO, MDY; SET TimeZone TO UTC"
 DESCRIBE_VIEWS = CheckedQuery("""
 SELECT relname, obj_description(pg_class.oid, 'pg_class'),
     attname, typname, col_description(pg_class.oid, attnum)
@@ -214,6 +215,7 @@ class QueryRunner:
         query: CheckedQuery,
         stop: asyncio.Event,
     ) -> Result | Failure:
+        await connection.execute(SAME_TEXTS_EVERYWHERE)
         cursor = await connection.execute(f"{DECLARE}{query}".encode(), prepare=True)
         rows: list[Row] = []
         size = len("[")
@@ -250,19 +252,18 @@ class QueryRunner:
             "statement_timeout": f"{stop * 1000:.0f}",
             "client_connection_check_interval": "1000",
             "cursor_tuple_fraction": "1",
-            "DateStyle": "ISO",
-            "TimeZone": "UTC",
         }
         try:
             connection = await psycopg.AsyncConnection.connect(
                 GIVE_UP_ON_A_SILENT_CONNECTION,
                 dbname=DATABASE,
                 user=ROLE,
+                client_encoding="UTF8",
                 connect_timeout=CONNECT_SECONDS,
                 options=" ".join(f"-c {name}={settings[name]}" for name in settings),
                 context=text_only(),
             )
-        except psycopg.Error as error:
+        except (psycopg.Error, UnicodeError) as error:
             logger.warning("no connection to the database: %s", error)
             message = "The database cannot be reached."
             raise NotRunError(message) from None

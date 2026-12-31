@@ -30,6 +30,7 @@ MAY_BE_WRONG = (
     "The app compared the text with the rows, and these may be wrong. The app can be"
     " wrong too, so correct them, or leave them as they are if they are right:"
 )
+NOTHING_LEFT = "A text has nothing in it when its places are filled in."
 WHOLE_MESSAGE = "Hand over the whole message again."
 
 type Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -106,18 +107,25 @@ def fill(handover: Handover, question: str, tools: QuestionTools) -> Filled:
     known = known_numbers(question, WORD_LIST, queries)
     filling = Filling(tools.attempts, known)
     cells: tuple[Cell, ...] = ()
+
+    def filled(template: str) -> str:
+        text = filling.text(template)
+        if not text.strip() and not filling.problems:
+            filling.problems.append(NOTHING_LEFT)
+        return template if filling.problems else text
+
     match handover:
         case Answer():
-            answer = filling.text(handover.answer)
+            answer = filled(handover.answer)
             cells = tuple(filling.cells)
             message = Answer(
                 answer=answer,
-                assumptions=tuple(map(filling.text, handover.assumptions)),
+                assumptions=tuple(map(filled, handover.assumptions)),
             )
         case QuestionBack():
-            message = QuestionBack(question=filling.text(handover.question))
+            message = QuestionBack(question=filled(handover.question))
         case NoAnswer():
-            message = NoAnswer(reason=filling.text(handover.reason))
+            message = NoAnswer(reason=filled(handover.reason))
     if filling.problems:
         reason = sent_back(filling.problems, filling.doubts)
         raise HandoverError(reason, filling.doubts)

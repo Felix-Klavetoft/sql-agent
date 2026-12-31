@@ -34,6 +34,8 @@ The check therefore counts how long the query is when each calculated column is 
 | A column in `USING` | The column on both sides, and 1 |
 | Every other part of an expression | 1 |
 
+Each `SELECT` can give at most 1,664 columns, also one inside the query. PostgreSQL has the same limit, so it would answer a query with more with an error. The check stops at the first column that is too many, and reads the columns behind `*` once for each `SELECT`. Without that, a query with many `*` could give millions of columns to count, also when `USING` then merges them into a few.
+
 On 2026-12-28 the heaviest of the correct queries in [evaluation.md](evaluation.md) counted as 5,028, and the longest had 1,227 characters. A test checks that each stays below an eighth of the first limit and a quarter of the other.
 
 Two kinds of expression would make the count wrong, and are not allowed:

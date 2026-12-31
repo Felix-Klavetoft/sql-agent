@@ -77,6 +77,8 @@ class SqlService(NamedTuple):
             )
         except httpx2.TransportError:
             raise NoServiceError(UNREACHABLE) from None
+        except httpx2.DecodingError:
+            raise NoServiceError(NOT_THE_SERVICE) from None
         try:
             if response.status_code == HTTPStatus.OK:
                 return answer.validate_json(response.content)

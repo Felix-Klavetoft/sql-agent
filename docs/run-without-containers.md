@@ -10,11 +10,11 @@ You need [uv](https://docs.astral.sh/uv/) and [Podman](https://podman.io/), on m
 
 A generator writes the wholesaler's customers, products, orders and returns as a script for PostgreSQL's `psql`. [sample-data.md](sample-data.md) says what is in it.
 
-1. In the folder of the repository, start a database with the tables, the views and the agent's role. The first time, this downloads PostgreSQL. The database answers only on this computer, at 127.0.0.1. `--memory` limits the whole database, and `--ulimit` limits each query:
+1. In the folder of the repository, start a database with the tables, the views and the agent's role. The first time, this downloads PostgreSQL. The database answers only on this computer, at 127.0.0.1. The administrator's password is random and not saved anywhere. `--memory` limits the whole database, and `--ulimit` limits each query:
 
    ```
    podman run --detach --name wholesaler \
-     --env POSTGRES_DB=wholesaler --env POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+     --env POSTGRES_DB=wholesaler --env POSTGRES_PASSWORD_FILE=/proc/sys/kernel/random/uuid \
      --volume "$PWD/database:/docker-entrypoint-initdb.d:ro" \
      --publish 127.0.0.1:5432:5432 --memory 512m --ulimit data=67108864 \
      docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5

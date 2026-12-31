@@ -1,16 +1,23 @@
 import re
+from dataclasses import dataclass
 from enum import Enum, auto
-from functools import lru_cache
-from itertools import chain
+from functools import cached_property, lru_cache
+from itertools import chain, islice
 from types import MappingProxyType
 from typing import NamedTuple
-lazy from collections.abc import Iterable, Iterator, Mapping, Sequence
+lazy from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 from pglast import ast
 from pglast.enums import A_Expr_Kind, SubLinkType
 from pglast.parser import ParseError, parse_sql
 
-from sql_agent.query_check import SCHEMA, VIEWS, implied_name, text_of
+from sql_agent.query_check import (
+    MAX_COLUMNS,
+    SCHEMA,
+    VIEWS,
+    implied_name,
+    text_of,
+)
 
 DIGIT = re.compile(r"\d")
 PERIOD_FUNCTIONS = frozenset({"extract", "date_part", "date_trunc"})
@@ -74,9 +81,17 @@ VIEW_COLUMNS = MappingProxyType(
 type Outputs = tuple[tuple[str, Origin], ...]
 
 
-class Relation(NamedTuple):
+@dataclass(frozen=True)
+class Relation:
     name: str
     outputs: Outputs
+
+    @cached_property
+    def origins(self) -> Mapping[str, Collection[Origin]]:
+        found: dict[str, set[Origin]] = {}
+        for name, origin in self.outputs:
+            found.setdefault(name, set()).add(origin)
+        return found
 
 
 class Scope(NamedTuple):
@@ -148,7 +163,8 @@ def outputs_of(statement: ast.Node | None, outer: Scope) -> Outputs:
     )
     scope = scope._replace(relations=tuple(relations))
     targets = statement.targetList or ()
-    outputs = tuple(chain.from_iterable(target_outputs(one, scope) for one in targets))
+    found = chain.from_iterable(target_outputs(one, scope) for one in targets)
+    outputs = tuple(islice(found, MAX_COLUMNS))
     if outer.outer and any(star_of(target) is not None for target in targets):
         return tuple((name, origin._replace(one_row=None)) for name, origin in outputs)
     return outputs
@@ -183,7 +199,10 @@ def relations_of(item: ast.Node | None, scope: Scope) -> Iterator[Relation]:
     yield Relation(name, outputs)
 
 
-def target_outputs(target: ast.ResTarget, scope: Scope) -> Outputs:
+def target_outputs(
+    target: ast.ResTarget,
+    scope: Scope,
+) -> Iterable[tuple[str, Origin]]:
     names = star_of(target)
     if names is None:
         name = target.name or implied_name(target.val) or ""
@@ -196,7 +215,7 @@ def target_outputs(target: ast.ResTarget, scope: Scope) -> Outputs:
             if not names or relation.name == names[-1]
         ]
         if found:
-            return tuple(chain.from_iterable(found))
+            return chain.from_iterable(found)
         level = level.outer
     return ()
 
@@ -207,8 +226,7 @@ def column(names: tuple[str, ...], scope: Scope | None) -> Origin:
             origin
             for relation in scope.relations
             if len(names) == 1 or relation.name == names[-2]
-            for name, origin in relation.outputs
-            if name == names[-1]
+            for origin in relation.origins.get(names[-1], ())
         ]
         if found:
             return joined(found)

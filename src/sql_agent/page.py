@@ -21,7 +21,7 @@ lazy from sql_agent.query_record import QueryRecord
 lazy from sql_agent.question_tools import Attempt
 lazy from sql_agent.saved_answers import SavedAnswer
 
-MARK = re.compile(r"\[(\d+)(?:, cut result)?\]")
+MARK = re.compile(r"\[(\d{1,9})(?:, cut result)?\]")
 KINDS = {
     "answer": "Answered",
     "question": "Asked back",

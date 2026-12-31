@@ -64,6 +64,7 @@ services:
 
   service:
     <<: *program
+    restart: on-failure
     command:
       - sh
       - -c
@@ -93,6 +94,7 @@ services:
 
   page:
     <<: *asks
+    restart: on-failure
     entrypoint:
       - sql-agent-page
       - --service=http://service:8000

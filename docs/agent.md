@@ -80,6 +80,7 @@ The agent gets the reason, such as `{1.9.revenue euros}: you got 3 rows from que
 - A unit that the agent writes itself and that has more than 30 characters or a number in it. A unit from a text column is written as it is in the row, so it can have digits, such as `1,458 Apple juice 12 l`.
 - A sum or a difference of values with different units, when the unit is a column. There is no one unit to write after the number.
 - A calculation that uses the same value twice.
+- A text that has nothing in it when its places are filled in, such as `{}` alone.
 - A number outside a place, in digits or in English words, such as "60", "sixty", "half", "twice" or "tenfold". Fractions such as "a third", "one-fourth" and "one-quarter" are numbers too.
 - A sign right before a place, and a `{` or `}` outside one. A hyphen or an en dash passes in two cases. It stands between two places that are both numbers, or both dates or periods, as in `{1.1.first}–{1.1.last}`. Or it stands after a small letter or a digit and before a date or a period, as in `mid-{1.1.year}`.
 

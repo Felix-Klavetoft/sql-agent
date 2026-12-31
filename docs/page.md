@@ -16,7 +16,7 @@ The answer comes first, with its marks, then the assumptions, where each number 
 - The queries and the tables are from the SQL service's own record, never from the agent's text. The page shows all rows of the record, where the terminal shows 50.
 - Above a saved answer stands when it was given and by which model, or when it was made and that it is scripted. A scripted answer has texts that were written by hand, and no model was asked.
 
-The page answers one question at a time. A second one gets a message that says so. The last ten answers are kept in memory for an hour at most, and are gone when the program stops. The address of an answer is long and random.
+The page answers one question at a time. A second one gets a message that says so. The last ten answers are kept in memory for an hour at most, and are gone when the program stops. Each is kept as text, and takes about 8 MB when its 8 queries gave as much as [a result can hold](sql-service.md#limits). The address of an answer is long and random.
 
 ## Who can use it
 

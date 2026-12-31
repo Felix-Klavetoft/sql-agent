@@ -30,6 +30,9 @@ NO_WAY_OUT = (
 )
 LOOK_UP = "import socket, sys; print(socket.gethostbyname(sys.argv[1]))"
 SPENDING = ".sql-agent/spending.jsonl"
+ASK_FOR_HEALTH = (
+    "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz')"
+)
 STATUS = "print(open('/proc/1/status').read())"
 MADE_UP_WEBHOOK = ("T0AB1CD2E", "B0FG3HI4J", "k5L6m7N8p9Q0r1S2t3U4v5W6")
 SECRETS_IN_REACH = """
@@ -211,6 +214,17 @@ def test_the_agent_cannot_look_up(name: str, setup: ClosedSetup) -> None:
 def test_a_query_gets_no_more_than_its_memory(setup: ClosedSetup) -> None:
     with pytest.raises(RuntimeError, match="out of memory"):
         setup.query("SELECT length(repeat('x', 100000000))")
+
+
+def test_a_service_that_is_killed_starts_again(setup: ClosedSetup) -> None:
+    service = setup.container("service")
+    show_process = ("inspect", "--format={{.State.Pid}}", service)
+    killed = podman(*show_process)
+    podman("unshare", "kill", "-KILL", killed.strip())
+
+    until_it_answers(service, f'python -c "{ASK_FOR_HEALTH}"')
+
+    assert podman(*show_process) != killed
 
 
 def test_no_container_has_rights_that_it_does_not_need(setup: ClosedSetup) -> None:
