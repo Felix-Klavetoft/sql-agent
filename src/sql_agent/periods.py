@@ -136,9 +136,21 @@ def of_match(found: re.Match[str]) -> Period:
     return period
 
 
-def of_text(text: str) -> Period:
+def of_text(text: str, part: str | None) -> Period:
     found = WRITTEN.fullmatch(" ".join(text.split()))
-    return of_match(found) if found else {}
+    if not found:
+        return {}
+    period = of_match(found)
+    if not found["iso_month"] or part == "month":
+        return period
+    if part:
+        return {}
+    unclear = -int(found["iso_month"])
+    return {name: n if name == "year" else unclear for name, n in period.items()}
+
+
+def is_unclear(period: Period) -> bool:
+    return period.get("month", 0) < 0
 
 
 def mentions(line: str, places: Iterable[tuple[str, Period]]) -> list[Mention]:

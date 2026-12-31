@@ -13,6 +13,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions
 
 from sql_agent.agent_program import limited_options, program_folder, run_program
 from sql_agent.spending import Ledger, NoRoomError
+from sql_agent.stopping import run_until_stopped
 from sql_agent.whole_lines import add_lines
 from trials.agent_tools import fake_model_access
 from trials.fake_model_api import Reply, ToolCall, serve_fake_model
@@ -196,7 +197,7 @@ class Trial:
         start = time.monotonic()
         with program_folder() as root:
             options = self.options(tools, root)
-            program = asyncio.run(
+            program = run_until_stopped(
                 run_program(question.text, options, root, self.seconds),
             )
         seconds = time.monotonic() - start

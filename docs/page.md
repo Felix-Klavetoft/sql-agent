@@ -13,10 +13,12 @@ The answer comes first, with its marks, then the assumptions, where each number 
 
 - A mark leads to its line in the list, and the line leads to the cell in the table, or to the column when the value is the same in every row. Pointing at one of them, or moving to it with the Tab key, lights up the others.
 - A question back, no answer, and a question that was stopped each have a heading and a colour of their own.
-- The queries and the tables are from the SQL service's own record, never from the agent's text. The page shows all rows of the record, where the terminal shows 50.
-- Above a saved answer stands when it was given and by which model, or when it was made and that it is scripted. A scripted answer has texts that were written by hand, and no model was asked.
+- The queries and the tables are from the SQL service's own record, never from the agent's text. The terminal shows the first 50 rows of a result, and the page has the limit below.
+- A large table is shown in part. Each query has room for about 300,000 characters, with 50 counted for each cell, and a text is cut after 1,000. So a table with long texts can show fewer rows than the terminal. The rows with a mark come first. A line below the table then says how many rows are shown, and how many with a mark had no room. It links to the whole answer as JSON, which has every row that the SQL service gave. For a saved answer it names the file instead.
+- While the agent works, the page shows how long ago the question was asked, also in another tab or after a reload.
+- Above a saved answer stands when it was given and by which model, or when it was made and that it is scripted. A scripted answer has texts that were written by hand, and no model was asked. When the file does not say which model it was, the page says so and shows the cost in the file.
 
-The page answers one question at a time. A second one gets a message that says so. The last ten answers are kept in memory for an hour at most, and are gone when the program stops. Each is kept as text, and takes about 8 MB when its 8 queries gave as much as [a result can hold](sql-service.md#limits). The address of an answer is long and random.
+The page answers one question at a time. A second one gets a message that says so. The last ten answers are kept in memory for an hour at most, and are gone when the program stops. Each is kept as JSON and as the finished page. That took 7 to 14 MB when its 8 queries gave close to as much as [a result can hold](sql-service.md#limits), and most when the texts are full of quotation marks. The address of an answer is long and random.
 
 ## Who can use it
 
@@ -56,7 +58,7 @@ docker compose run --rm agent "Which customers had the highest revenue in the th
 
 - The file has one answer on each line, in the order the answers came. Remove a line to remove an answer.
 - **It has the rows from the database**, all that the SQL service gave, also those that the answer does not mention. Only your own user can read a new file that these commands make. A file that was there before keeps its rights. Look through it before you share it.
-- If the file cannot be written, or is the list of what has been spent, the command stops before it asks anything.
+- If the file cannot be written, or is the list of what has been spent or a file of [the usage log](agent.md#the-usage-log), the command stops before it asks anything.
 - The answer is saved before it is shown. If the disk is full by then, the answer is shown, and the command says that it is not saved and exits with 1. If the output is closed from the start, or its disk is full, the answer goes to the errors instead.
 - The page cannot save. Nothing in the file proves that an answer is real, since anyone can change a line.
 
@@ -91,7 +93,7 @@ The video is a GIF in `own-runs/video/`. With a key in `ANTHROPIC_API_KEY`, the 
 
 ## How it is tested
 
-`tests/test_page_server.py` covers the page without a model and without a database: how a question is asked and shown, the limit on one user's questions, that other websites and other names are refused, that HTML from the model and the database stays text, that nothing is loaded from another address, and that a scripted answer says that it is scripted. `tests/test_door.py` covers the door, and `tests/test_command.py` what `--save` writes. `integration/test_closed_setup.py` asks a question on the page in [the closed setup](closed-setup.md#how-it-is-tested).
+`tests/test_page_server.py` covers the page without a model and without a database: how a question is asked and shown, the limit on one user's questions, that other websites and other names are refused, that HTML from the model and the database stays text, that nothing is loaded from another address, that a large table is shown in part, and that a scripted answer says that it is scripted. `tests/test_door.py` covers the door, and `tests/test_command.py` what `--save` writes. `integration/test_closed_setup.py` asks a question on the page in [the closed setup](closed-setup.md#how-it-is-tested).
 
 By hand, on 2026-12-28 and 2026-12-29: four questions on the page to the real model. In the closed setup it answered twice, before and after [the proxy had its list of fields](closed-setup.md#what-the-proxy-passes-on), that there are 24 products in 5 product groups, which is right. The other two are [the same question, asked each time the video was recorded](decisions.md#one-question-for-the-video-2026-12-28), without the closed setup, and both answers are right. A question sent from another origin got status 403.
 

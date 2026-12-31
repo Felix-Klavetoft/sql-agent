@@ -474,18 +474,20 @@ def stop_of_command(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> object:
     return stop.value.code
 
 
-def test_the_spending_file_is_never_the_results_file(
+def test_the_results_never_go_into_a_file_that_the_program_uses(
     tmp_path: Path,
+    log_folder: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     spending, link = tmp_path / "spending.jsonl", tmp_path / "results.jsonl"
     spending.touch()
     link.symlink_to(spending)
-    files = [f"--spending={spending}", f"--results={link}"]
+    log = log_folder / "questions.jsonl"
 
-    stop = stop_of_command(monkeypatch, *files)
-
-    assert stop == f"{link} is also the spending file. Name another file."
+    for path, use in ((link, "the spending list"), (log, "a usage log")):
+        files = [f"--spending={spending}", f"--results={path}"]
+        stop = stop_of_command(monkeypatch, *files)
+        assert stop == f"{path} is also {use}. Name another file."
     assert spending.read_bytes() == b""
 
 

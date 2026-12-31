@@ -33,6 +33,7 @@ class SavedAnswer(Saved):
     question: str
     asked_at: datetime
     model: str | None
+    scripted: bool = False
     outcome: Annotated[
         Answer | QuestionBack | NoAnswer | SavedStop,
         Field(discriminator="outcome"),
@@ -57,6 +58,7 @@ class SavedAnswer(Saved):
             question=question,
             asked_at=asked_at,
             model=model,
+            scripted=model is None,
             outcome=(
                 SavedStop(reason=outcome.reason)
                 if isinstance(outcome, Stopped)

@@ -5,6 +5,14 @@ lazy from io import FileIO
 lazy from pathlib import Path
 
 
+def is_same_file(one: Path, other: Path) -> bool:
+    if one.exists() or other.exists():
+        return one.exists() and other.exists() and one.samefile(other)
+    one, other = one.resolve(), other.resolve()
+    has_the_name = one.name.casefold() == other.name.casefold()
+    return has_the_name and is_same_file(one.parent, other.parent)
+
+
 def for_the_owner(path: str, flags: int) -> int:
     return os.open(path, flags, mode=0o600)
 

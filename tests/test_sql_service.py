@@ -16,6 +16,7 @@ from sql_agent.users import (
     QueryCount,
     TooManyQueriesError,
 )
+from tests.full_disk import full_disk
 
 SERVICE = "http://127.0.0.1:8000"
 
@@ -205,6 +206,20 @@ def test_a_full_log_keeps_one_earlier_file(log_folder: Path) -> None:
     earlier = (log_folder / "queries.old.jsonl").read_text()
     assert "third" in earlier
     assert "forth" in earlier
+
+
+def test_half_a_line_that_did_not_fit_is_taken_out_of_the_log(
+    log_folder: Path,
+) -> None:
+    client = TestClient(app, SERVICE)
+    send(client, "SELECT 1; SELECT 2", "first")
+
+    with full_disk() as leave_room:
+        leave_room(log_folder / "queries.jsonl", 20)
+        send(client, "SELECT 1; SELECT 2", "second")
+    send(client, "SELECT 1; SELECT 2", "third")
+
+    assert [line.user for line in logged(log_folder)] == ["first", "third"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such rights")

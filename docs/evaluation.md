@@ -11,7 +11,7 @@ The evaluation is made to measure how often the agent is right. It has 60 questi
 
 ## The present result
 
-[The final report](reports/2026-12-28-sealed-questions.md) has the 30 sealed questions, asked on 2026-12-28 at commit `7309ac7`, when the prompt, the model and the limits were fixed. The agent got each question three times, and the simpler method once.
+[The final report](reports/2026-12-28-sealed-questions.md) has the 30 sealed questions, asked on 2026-12-28 at commit `7309ac7`, when the prompt, the model and the limits were fixed. The agent got each question three times, and the simpler method once. The checks of an answer were changed on 2026-12-31, and the real model has not been asked since that change. An answer can now be refused, get a doubt or be sent back for a correction where it was not before, or the other way round. A percentage exactly halfway between two decimals can be shown one step further from zero, such as 31.3% where it was 31.2%, or -31.3% where it was -31.2%.
 
 | | The agent | The simpler method |
 | --- | --- | --- |
@@ -43,9 +43,9 @@ Three of the agent's right answers had a `Check` line, two for sealed-28 and one
 
 ### On the known questions
 
-[The same version](reports/2026-12-28-the-query-gives-the-answer.md) was asked the 20 development and the 10 regression questions once. The first report is beside it here:
+[An earlier report](reports/2026-12-28-the-query-gives-the-answer.md) has the 20 development and the 10 regression questions, asked once at commit `52a0b72`. The agent had the same instructions, tools and model as in the final report, with earlier checks of an answer. The first report is beside it here:
 
-| | The agent now | The agent in the first report | The simpler method, in the first report |
+| | The agent at `52a0b72` | The agent in the first report | The simpler method, in the first report |
 | --- | --- | --- | --- |
 | Right | 30 of 30, 100% (88.6% to 100%) | 28 of 30, 93.3% (78.7% to 98.2%) | 28 of 30, 93.3% (78.7% to 98.2%) |
 | Refusals that were right | 7 of 7 | 7 of 7 | 7 of 7 |
@@ -53,7 +53,7 @@ Three of the agent's right answers had a `Check` line, two for sealed-28 and one
 | Cost of a run, mean | $0.0308 | $0.0351 | $0.0190 |
 | Time, median | 9.4 s | 9.7 s | 8.8 s |
 
-- Two [changes](#the-changes) were chosen because of two of these questions, regression-01 and regression-07. That they are right now says little about other questions.
+- Two [changes](#the-changes) were chosen because of two of these questions, regression-01 and regression-07. That they were right then says little about other questions.
 - The interval does not know that. It is about questions that nobody has tuned for, so it is too favourable here.
 - One run of each question cannot show a small difference. The cost and the time can also differ by chance.
 
@@ -87,7 +87,7 @@ The result has these limits, beside those in [What it cannot show](#what-it-cann
 
 The agent is changed one thing at a time. After each change it answers the 20 development and the 10 regression questions once, and [the report](#before-and-after) compares it with the version before. The simpler method does not change, so it is not run again.
 
-These rules were written on 2026-12-28, after the first report and before any change was made or run.
+These rules were written on 2026-12-28, after the first report and before any change was made or run. The checks of an answer were also changed later on 2026-12-28 and on 2026-12-31, both times without a new run of the development and regression questions.
 
 **The limits for the final run, on the 30 sealed questions:**
 

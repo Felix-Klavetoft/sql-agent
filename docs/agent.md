@@ -2,7 +2,7 @@
 
 `sql-agent` answers one question from the command line. [The README](../README.md#ask-your-own-question) says how to run it in containers, and [run-without-containers.md](run-without-containers.md) without them. [The page](page.md) asks through the same code, with the same tools, check of the numbers, limits and logs.
 
-**With the real model it was right on 30 of 30 questions about sample data, which were kept aside while it was changed.** That does not mean that it is always right. The questions are few and about one invented company, and [a simpler method](evaluation.md#the-simpler-method) was right on 27 of them. [The present result](evaluation.md#the-present-result) says more. Those questions have now been used, so a later change to the agent needs new ones for a result like this. [docs/decisions.md](decisions.md) has the questions that were asked before that, with earlier versions of the check. Two of them were asked in [the closed setup](closed-setup.md). The tests use a stand-in for the model, with replies written by hand. They show that the limits, the tools and the screen work, and not how good the answers are.
+**With the real model it was right on 30 of 30 questions about sample data, which were kept aside while it was changed.** That does not mean that it is always right. The questions are few and about one invented company, and [a simpler method](evaluation.md#the-simpler-method) was right on 27 of them. [The present result](evaluation.md#the-present-result) says more. Those questions have now been used, so a later change to the agent needs new ones for a result like this. [docs/decisions.md](decisions.md) has the other questions that the real model was asked, fourteen of them in [the closed setup](closed-setup.md#how-it-is-tested). The check was last changed on 2026-12-31, and the real model has not been asked since that change. The tests use a stand-in for the model, with replies written by hand. They show that the limits, the tools and the screen work, and not how good the answers are.
 
 ## How a question ends
 
@@ -55,12 +55,14 @@ Each value with a digit in it gets a mark, such as `5,249.87 euros [3]`, apart f
 - "Every row" is a value that is the same in all rows of a result with several rows, such as a total. It belongs to no single customer.
 - A calculation is listed with each value that it used.
 
+**Square brackets are only the command's own.** Those in a value from the database, in a unit or in the agent's words are shown as round ones, so a customer named `Ash [1]` is shown as `Ash (1)`, which cannot pass as a mark. The same holds for the list, the `Check` lines and a saved answer. The table of the query shows the value as it is. An answer that an older version saved can still have such a `[1]` from the data.
+
 ### What has no mark
 
 The command puts these in from the record too, but without a mark and a line in the list, as in `2026-01: 10,227.88 euros [1]`. The query has to take them from one row of a view:
 
 - A date or a time, such as `ordered_on` or `date_trunc('month', ordered_on)`.
-- A day, a month or a quarter that `to_char` writes as `2026-07-14`, `2026-07`, `Jul 2026` or `Q3 2026`.
+- A day, a month or a quarter that `to_char` writes as `2026-07-14`, `2026-07`, `Jul 2026` or `Q3 2026`. `2026-07` has to come from the pattern `YYYY-MM`, since a week such as `IYYY-IW` looks the same.
 - The name of a customer or a product, such as `Apple juice 12 l`.
 
 Every other value with a digit in it has a mark. That holds for each number, also a year, a month or a day from `extract`, and for a text of only digits, such as `2026`. It also holds for some dates, periods and names:
@@ -75,6 +77,7 @@ Every other value with a digit in it has a mark. That holds for each number, als
 The agent gets the reason, such as `{1.9.revenue euros}: you got 3 rows from query 1, not a row 9.`
 
 - A query, a row or a column that is not there, a row that the agent did not get to see, an empty value, a value such as `NaN`, and a number of more than 1,000 characters.
+- A text with a `#`, such as `#,###`, in a column that is only `to_char(…)` with a fixed pattern that has no `#`. PostgreSQL writes the `#` when a number does not fit in the pattern.
 - A calculation from a result that is cut, by the SQL service or by the limits of `run_query`. A single value can still be shown.
 - A share of a whole that is not above zero, and a change from a value that is not above zero.
 - A unit that the agent writes itself and that has more than 30 characters or a number in it. A unit from a text column is written as it is in the row, so it can have digits, such as `1,458 Apple juice 12 l`.
@@ -103,9 +106,12 @@ These numbers need no place:
 The command compares the text around a number with the row it is from. What it cannot judge only gives a doubt, since a right answer can be written in many ways. The agent gets the doubts back and can correct the text or hand it over unchanged. That happens once in the whole question, and doubts that went back together with something refused have had their turn. Each doubt that is left has a line under the list of numbers. These give a doubt:
 
 - **Names.** The names before the number, since the last number, are all from other rows. A name counts both as a place and as text. When one of them is from a column that the number's row also has, one of the names from that column has to be in the row. A date or a true-or-false value from another row counts in the same way.
-- **Periods.** The period before the number is not the one of its row. "2025", "Q3 2026", "the third quarter", "July 2026", "2026-07" and "14 July 2026" are read, and compared by what they mean. The period of a row is the date of an order or a return, a date that is truncated or taken apart in the query, such as `extract(year FROM …)`, a text such as `2026-07`, or a column that is named `year`, `quarter`, `month`, `week` or `day` and has a possible value for it.
+- **Periods.** The period before the number is not the one of its row. "2025", "Q3 2026", "the third quarter", "July 2026", "2026-07" and "14 July 2026" are read, and compared by what they mean. The period of a row is the date of an order or a return, a date that is truncated or taken apart in the query, such as `extract(year FROM …)`, a text such as `Q3 2026`, or a column that is named `year`, `quarter`, `month`, `week` or `day` and has a possible value for it.
+  - A text such as `2026-10` in a row is a month only when the query says so, with the pattern `YYYY-MM` or a column named `month`. With another pattern, such as `IYYY-IW` for a week, it is not compared.
+  - When the query does not say what it is, a month before the number gives a doubt, also the same one, with `The query does not say if 2026-10 is a month`.
 - **Currencies.** A calculation has amounts in different currencies. An amount calculated from `unit_price` has the currency whose code stands in its row, and an amount multiplied by `euros` from `exchange_rates` is in euros. The command follows both through the query.
 - **Units.** A number has no unit and is not a year or another part of a date. It is shown with the decimals of the record and without a thousands separator. The number of a weekday and a number of days give this doubt too, unless the command takes them for the day of a month. It does that with a value from 1 to 31 in a column that is named `day` or that the query makes with `extract(day FROM …)`.
+- **Numbers that did not fit.** The query has a `to_char` somewhere that can format a number, and there is a `#` in a value or in the line that says where the value is from. It can be a number that did not fit in the pattern, but the doubt also comes for a `#` that is right, such as the one in a customer's note with `#12`.
 - **Shares.** A share is below 0% or above 100%. That is right when two parts are compared, such as the orders of one year in percent of those of another.
 
 A doubt can be wrong. The example above is a right answer: the orders came in September, and the query only shows the month in which they are due. Another case is a column named `quarter` that has a small count or a rank in it.
@@ -202,15 +208,17 @@ For each question the command adds a line of JSON to `~/.sql-agent/questions.jso
 | `queries` | How many queries the agent sent |
 | `input_tokens`, `output_tokens` | What the model read, with what came from its cache, and what it wrote |
 | `usd` | The cost, by the SDK's own estimate |
-| `outcome` | `answer`, `question`, `no_answer`, or `stopped` when a limit, an error or Ctrl+C stopped it |
+| `outcome` | `answer`, `question`, `no_answer`, or `stopped` when a limit, an error, Ctrl+C or [another signal](#what-has-been-spent) stopped it |
 
-- A number that is not known is `null`. After Ctrl+C that is so for `queries`, the tokens and `usd`.
+- A number that is not known is `null`. After Ctrl+C or another signal that is so for `queries`, the tokens and `usd`.
 - A question that a limit refuses, or that finds no SQL service, has no line.
-- The queries themselves are in [the service's usage log](sql-service.md#the-usage-log), without their values. The two files have the same folder, the same largest size and the same rights.
+- The queries themselves are in [the service's usage log](sql-service.md#the-usage-log), without their values. The two files have the same folder, the same largest size and the same rights. Neither file can be named with `--save` or `--spending`, and half a line that did not fit on the disk is taken away again.
 
 ## What has been spent
 
-The list has the time, the user, the model and the cost of each question. Before a question is sent, $1 is written to it. If that passes the limit, nothing is sent. Afterwards the cost replaces the dollar. The dollar stays when the cost is not known, such as after the time limit or Ctrl+C, or when a reply from the model does not say how many tokens it used. After the time limit or such a reply, the screen says that the cost is not known.
+The list has the time, the user, the model and the cost of each question. Before a question is sent, $1 is written to it. If that passes the limit, nothing is sent. Afterwards the cost replaces the dollar. The dollar stays when the cost is not known, such as after the time limit, when the question is stopped, or when a reply from the model does not say how many tokens it used. After the time limit or such a reply, the screen says that the cost is not known.
+
+**A question that you stop counts as $1.** That holds for Ctrl+C, for `kill` (SIGTERM) and for a closed terminal (SIGHUP). The program that calls the model then gets about five seconds to end by itself. In that time it can send new requests, and they cost money too. The dollar covers them, since that program stops at $0.50 for one question. After that it is ended and sends nothing more. `kill -9` and Ctrl+\ give the command no time to do this, so the program that calls the model can go on making requests.
 
 The last line on the screen has what has been spent. A dollar that is only reserved is named apart from it. For the question itself the line says `The cost is not known, so $1.00 is counted.`, and for other questions `Another $1.00 is reserved for questions that are still running or whose cost is not known.` The limits count both. A cost of zero, as when the key is not accepted, is shown as `Cost: $0.0000.`, without the words about the SDK's estimate.
 

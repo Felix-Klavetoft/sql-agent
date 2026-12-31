@@ -59,9 +59,9 @@ layers = [
     "service_client | usage_log",
     "query_record",
     "query_runner",
-    "column_origins | periods",
+    "column_origins | overflow | periods",
     "query_check | sample_data | agent_program | spending | loose_numbers | users | markup",
-    "tool_names | incoming | api_key | whole_lines",
+    "tool_names | incoming | api_key | whole_lines | stopping",
 ]
 exhaustive = true
 

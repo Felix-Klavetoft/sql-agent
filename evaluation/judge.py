@@ -21,8 +21,10 @@ from evaluation.run import add_spending, show_cost, spent_so_far
 from evaluation.saved_file import SavedFileError
 from sql_agent.agent import RESERVED_USD
 from sql_agent.agent_program import UnwantedToolsError, leave_out_late_answers
-from sql_agent.command import model_access, open_ledger
+from sql_agent.command import OWN_LEDGER, model_access, open_ledger, other_use
 from sql_agent.spending import NoRoomError, SpendingFileError
+from sql_agent.stopping import run_until_stopped
+from sql_agent.whole_lines import is_same_file
 lazy from evaluation.judging import ToJudge, Verdict
 
 USES = {use.replace(" ", "-"): use for use in Use}
@@ -92,14 +94,15 @@ def main(*, scripted: bool = False) -> None:
     access = model_access()
     ledger = open_ledger(given.spending, given.limit, "evaluation")
     verdicts: Path = given.verdicts
-    others = [ledger.path, *([] if given.texts in USES else [Path(given.texts)])]
-    if verdicts.exists() and any(map(verdicts.samefile, filter(Path.exists, others))):
-        sys.exit(f"{verdicts} has something else in it. Name another file.")
+    if problem := other_use(verdicts, ledger.path, OWN_LEDGER):
+        sys.exit(problem)
+    if given.texts not in USES and is_same_file(verdicts, Path(given.texts)):
+        sys.exit(f"{verdicts} has the runs in it. Name another file.")
     judge = current_judge(scripted=scripted)
     judging = Judging(judge, access, ledger, VerdictsFile(verdicts))
     try:
         texts = chosen(given.texts)
-        asyncio.run(judge_all(judging, texts, given.at_once))
+        run_until_stopped(judge_all(judging, texts, given.at_once))
     except (
         NoRoomError,
         NotMeasuredError,

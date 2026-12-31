@@ -1,4 +1,5 @@
 import re
+from itertools import chain
 from typing import NamedTuple
 lazy from collections.abc import Iterator, Mapping, Sequence
 lazy from string.templatelib import Template
@@ -11,6 +12,7 @@ from sql_agent.screen import (
     ASK_AGAIN,
     NO_ASSUMPTIONS,
     attempt_title,
+    counted,
     cut_note,
 )
 from sql_agent.service_client import ServiceError
@@ -29,12 +31,23 @@ KINDS = {
     "stopped": "Stopped",
 }
 
+SHOWN_CHARACTERS = 300_000
+MARKUP_CHARACTERS = 50
+CELL_CHARACTERS = 1_000
+
 type Marks = Mapping[tuple[int, int], Sequence[Mark]]
+type ShownRows = Mapping[int, Sequence[int]]
 
 
 class Mark(NamedTuple):
     number: int
     is_link: bool
+
+
+class Shown(NamedTuple):
+    rows: Sequence[int]
+    marks: Marks
+    rest: Part
 
 
 class Typed(NamedTuple):
@@ -112,13 +125,17 @@ def saved_list(answers: Sequence[SavedAnswer], shown: int) -> Part:
 
 def saved_note(saved: SavedAnswer) -> Part:
     day = f"{saved.asked_at.day} {saved.asked_at:%B %Y, %H:%M %Z}"
-    if saved.model is None:
+    if saved.scripted:
         has_table = any(result_in(attempt) for attempt in saved.asked().attempts)
         tables = " Each table shows what its query gave." if has_table else None
         return t"""\
 <p class="note scripted"><strong>Scripted, not a real answer.</strong> The texts were
 written by hand, and no language model was asked. This answer was made on
 {day}.{tables}</p>"""
+    if saved.model is None:
+        return t"""\
+<p class="note"><strong>Saved answer.</strong> It was made on {day}. The file does not
+say with which model, or if a model was asked.</p>"""
     return t"""\
 <p class="note"><strong>Saved answer.</strong> The agent gave it on {day}, with the
 model {saved.model}.</p>"""
@@ -144,11 +161,26 @@ def message(kind: str, title: str, *paragraphs: Part) -> Part:
 </section>"""
 
 
-def answered(question: str, asked: Asked, cost: str, note: Part = None) -> Part:
+def answered(
+    question: str,
+    asked: Asked,
+    cost: str,
+    rest: Part,
+    note: Part = None,
+) -> Part:
     outcome = asked.outcome
     marked = outcome.marked if isinstance(outcome, Filled) else ()
+    shown = {
+        number: rows_to_show(result, cited_rows(number, marked))
+        for number, attempt in enumerate(asked.attempts, start=1)
+        if (result := result_in(attempt))
+    }
     queries = [
-        attempt_section(number, attempt, marks_in(number, attempt, marked))
+        attempt_section(
+            number,
+            attempt,
+            Shown(shown.get(number, ()), marks_in(number, attempt, marked), rest),
+        )
         for number, attempt in enumerate(asked.attempts, start=1)
     ]
     return t"""\
@@ -156,7 +188,7 @@ def answered(question: str, asked: Asked, cost: str, note: Part = None) -> Part:
 <div class="conclusion">
 {note}
 <p class="asked">{question}</p>
-{outcome_section(asked)}
+{outcome_section(asked, shown)}
 <p class="cost">{cost}</p>
 </div>
 <div class="evidence">
@@ -165,7 +197,7 @@ def answered(question: str, asked: Asked, cost: str, note: Part = None) -> Part:
 </article>"""
 
 
-def outcome_section(asked: Asked) -> Part:
+def outcome_section(asked: Asked, shown: ShownRows) -> Part:
     outcome = asked.outcome
     if isinstance(outcome, Stopped):
         return message("stopped", "Stopped without an answer", outcome.reason)
@@ -185,7 +217,7 @@ def outcome_section(asked: Asked) -> Part:
             section = message("question", "The agent asks", texts, ASK_AGAIN)
         case NoAnswer(reason=text):
             section = message("no-answer", "No answer", list(with_marks(text, count)))
-    return [section, sources_section(outcome, asked.attempts)]
+    return [section, sources_section(outcome, asked.attempts, shown)]
 
 
 def with_marks(text: str, count: int) -> Iterator[Part]:
@@ -203,12 +235,24 @@ def mark(number: int, text: str) -> Template:
     return t'<a class="mark" href="#source-{number}" data-marks="{number}">{text}</a>'
 
 
-def sources_section(filled: Filled, attempts: Sequence[Attempt]) -> Part:
+def sources_section(
+    filled: Filled,
+    attempts: Sequence[Attempt],
+    shown: ShownRows,
+) -> Part:
     if not filled.sources:
         return None
     marked = dict(enumerate(filled.marked, start=1))
     lines = [
-        source_line(number, source, marked.get(number, ()), attempts)
+        source_line(
+            number,
+            source,
+            [
+                place
+                for cell in marked.get(number, ())
+                if (place := place_of(cell, attempts, shown))
+            ],
+        )
         for number, source in enumerate(filled.sources, start=1)
     ]
     doubts = [
@@ -227,10 +271,8 @@ def sources_section(filled: Filled, attempts: Sequence[Attempt]) -> Part:
 def source_line(
     number: int,
     source: str,
-    cells: Sequence[Cell],
-    attempts: Sequence[Attempt],
+    places: Sequence[str],
 ) -> Template:
-    places = [place for cell in cells if (place := place_of(cell, attempts))]
     text = t'<a href="#{places[0]}">{source}</a>' if places else source
     return t"""\
 <li id="source-{number}" data-marks="{number}"><span class="mark">[{number}]</span>
@@ -248,7 +290,11 @@ def column_of(cell: Cell, result: Result) -> int | None:
     return names.index(cell.column) if cell.column in names else None
 
 
-def place_of(cell: Cell, attempts: Sequence[Attempt]) -> str | None:
+def place_of(
+    cell: Cell,
+    attempts: Sequence[Attempt],
+    shown: ShownRows,
+) -> str | None:
     if not 1 <= cell.query <= len(attempts):
         return None
     result = result_in(attempts[cell.query - 1])
@@ -256,7 +302,36 @@ def place_of(cell: Cell, attempts: Sequence[Attempt]) -> str | None:
         return None
     if cell.row is None:
         return column_id(cell.query, column)
+    if cell.row not in shown[cell.query]:
+        return None
     return cell_id(cell.query, cell.row, column)
+
+
+def cited_rows(query: int, marked: Sequence[Sequence[Cell]]) -> list[int]:
+    cells = chain.from_iterable(marked)
+    return sorted({cell.row for cell in cells if cell.row and cell.query == query})
+
+
+def rows_to_show(result: Result, cited: Sequence[int]) -> Sequence[int]:
+    every = range(1, len(result.rows) + 1)
+    first = [row for row in cited if row in every]
+    left = SHOWN_CHARACTERS
+    rows: list[int] = []
+    for row in chain(first, (row for row in every if row not in first)):
+        left -= sum(
+            MARKUP_CHARACTERS + min(len(value or ""), CELL_CHARACTERS)
+            for value in result.rows[row - 1]
+        )
+        if left < 0:
+            break
+        rows.append(row)
+    return sorted(rows)
+
+
+def shortened(value: str) -> str:
+    if len(value) <= CELL_CHARACTERS:
+        return value
+    return f"{value[:CELL_CHARACTERS]}…"
 
 
 def cell_id(query: int, row: int, column: int) -> str:
@@ -287,13 +362,13 @@ def marks_in(
     return marks
 
 
-def attempt_section(number: int, attempt: Attempt, marks: Marks) -> Part:
+def attempt_section(number: int, attempt: Attempt, shown: Shown) -> Part:
     worked = result_in(attempt) is not None
     kind = "query" if worked else "query failed"
     content = (
         t'<p class="reason">{str(attempt)}</p>'
         if isinstance(attempt, ServiceError)
-        else query_content(number, attempt, marks)
+        else query_content(number, attempt, shown)
     )
     return t"""\
 <section class="{kind}" aria-labelledby="query-{number}">
@@ -302,11 +377,11 @@ def attempt_section(number: int, attempt: Attempt, marks: Marks) -> Part:
 </section>"""
 
 
-def query_content(number: int, record: QueryRecord, marks: Marks) -> Part:
+def query_content(number: int, record: QueryRecord, shown: Shown) -> Part:
     written_out = t"<p>Characters that do not print are written out.</p>"
     answer = record.answer
     result = (
-        table(number, answer, marks)
+        table(number, answer, shown)
         if isinstance(answer, Result)
         else t'<p class="reason">{answer.message}</p>'
     )
@@ -317,7 +392,7 @@ def query_content(number: int, record: QueryRecord, marks: Marks) -> Part:
 {result}"""
 
 
-def table(number: int, result: Result, marks: Marks) -> Part:
+def table(number: int, result: Result, shown: Shown) -> Part:
     numeric = [column.is_number for column in result.columns]
     names = [
         t"""\
@@ -334,14 +409,14 @@ def table(number: int, result: Result, marks: Marks) -> Part:
                 cell_markup(
                     value,
                     cell_id(number, at, column),
-                    marks.get((at, column), ()),
+                    shown.marks.get((at, column), ()),
                     is_number=numeric[column],
                 )
-                for column, value in enumerate(row)
+                for column, value in enumerate(result.rows[at - 1])
             ]
         }</tr>
 """
-        for at, row in enumerate(result.rows, start=1)
+        for at in shown.rows
     ]
     cut = t'<p class="reason">{cut_note(result)}</p>' if result.cut else None
     return t"""\
@@ -351,7 +426,26 @@ def table(number: int, result: Result, marks: Marks) -> Part:
 <tbody>{rows}</tbody>
 </table>
 </div>
-{cut}"""
+{cut}
+{left_out(result, shown)}"""
+
+
+def any_link(marks: Sequence[Mark]) -> bool:
+    return any(mark.is_link for mark in marks)
+
+
+def left_out(result: Result, shown: Shown) -> Part:
+    lines: list[Part] = []
+    if len(shown.rows) < len(result.rows):
+        rows = counted(len(result.rows), "row")
+        lines += [f"This page shows {len(shown.rows)} of {rows}. "]
+    linked = {row for (row, _), marks in shown.marks.items() if any_link(marks)}
+    if left := linked.difference(shown.rows):
+        lines += [f"There is no room for {counted(len(left), 'row')} with a mark. "]
+    values = chain.from_iterable(result.rows[row - 1] for row in shown.rows)
+    if any(len(value or "") > CELL_CHARACTERS for value in values):
+        lines += [f"Texts are cut after {CELL_CHARACTERS:,} characters. "]
+    return t'<p class="reason">{lines}{shown.rest}</p>' if lines else None
 
 
 def number_class(*, is_number: bool) -> Part:
@@ -365,7 +459,7 @@ def cell_markup(
     *,
     is_number: bool,
 ) -> Part:
-    text = t'<span class="null">NULL</span>' if value is None else value
+    text = t'<span class="null">NULL</span>' if value is None else shortened(value)
     if not marks:
         return t"<td{number_class(is_number=is_number)}>{text}</td>"
     links = [

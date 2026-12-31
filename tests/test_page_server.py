@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
+from time import monotonic
 from unittest.mock import Mock
 lazy from collections.abc import Iterator, Sequence
 
@@ -100,7 +101,7 @@ class Asker:
         if self.error:
             raise self.error
         filled = Filled(Answer(answer="There are 60.", assumptions=()))
-        return Reply(Asked(filled, [], 0.25), "Cost: $0.2500.")
+        return Reply(Asked(filled, [], 0.25), "Cost: $0.2500.", "stand-in")
 
 
 @pytest.fixture
@@ -149,14 +150,17 @@ def ask(page: TestClient, form: dict[str, str] | None = None) -> str:
 def test_the_page_shows_that_it_works_and_then_the_answer(
     page: TestClient,
     asker: Asker,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     asker.may_answer.clear()
 
     address = ask(page)
+    monkeypatch.setattr("sql_agent.page_server.monotonic", lambda: monotonic() + 42)
     waiting = page.get(address)
     let_it_answer(page, asker)
 
     assert waiting.status_code == 202
+    assert waiting.headers["Seconds-Waited"] in {"42", "43"}
     assert "Working on it" in waiting.text
     text = finished(page, address)
     assert "<p>There are 60.</p>" in text
@@ -292,7 +296,10 @@ def test_an_unknown_error_goes_to_the_log_and_not_to_the_page(
 
 
 def test_only_the_latest_answers_are_kept(page: TestClient) -> None:
-    addresses = [ask(page) for _ in range(KEPT_QUESTIONS + 1) if not time.sleep(0.05)]
+    addresses: list[str] = []
+    for _ in range(KEPT_QUESTIONS + 1):
+        addresses.append(ask(page))
+        finished(page, addresses[-1])
 
     assert page.get(addresses[0]).status_code == 404
     assert page.get(addresses[1]).status_code == 200
@@ -314,22 +321,114 @@ def test_a_finished_question_takes_no_more_memory_than_the_text_of_its_rows(
         if fails:
             message = f"{len(many.sql)} characters"
             raise RuntimeError(message)
-        return Reply(Asked(Stopped("No."), [many], 0.25), "Cost: $0.2500.")
+        stopped = Asked(Stopped("No."), [many], 0.25)
+        return Reply(stopped, "Cost: $0.2500.", "stand-in")
 
     with TestClient(live_app(ask_for_many_rows, ledger), PAGE) as page:
         finished(page, ask(page))
         tracemalloc.start()
         try:
-            addresses = [ask(page) for _ in range(3) if not time.sleep(0.2)]
-            text = finished(page, addresses[-1])
+            text = [finished(page, ask(page)) for _ in range(3)][-1]
             gc.collect()
             taken, _ = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
 
-    assert (">256</td>" in text) is not fails
+    assert (">63</td>" in text) is not fails
     del text
     assert taken < 3 * 500_000
+
+
+def test_a_large_answer_is_shown_in_part_and_can_be_read_in_full(
+    ledger: Ledger,
+) -> None:
+    columns = tuple(Column(name=f"c{n}", type="text") for n in range(400))
+    row: tuple[str | None, ...] = (None,) * 399
+    rows = (*[(*row, None)] * 598, (*row, "7"), (*row, "x" * 5_000))
+    many = record(Result(columns=columns, rows=rows, cut=False))
+    sources = ("Query 1, row 599", "Query 1, row 600", "Query 2, every row")
+    cells = (
+        (Cell(1, 599, "c399"),),
+        (Cell(1, 600, "c399"),),
+        (Cell(2, None, "c0"),),
+    )
+    message = Answer(answer="7 [1], x [2] and none [3].", assumptions=())
+    filled = Filled(message, sources, marked=cells)
+
+    async def ask_for_many_rows(_: Typed) -> Reply:
+        return Reply(Asked(filled, [many] * 8, 0.25), "Cost: $0.2500.", "stand-in")
+
+    with TestClient(live_app(ask_for_many_rows, ledger), PAGE) as page:
+        address = ask(page)
+        text = finished(page, address)
+        whole = page.get(f"{address}/whole")
+
+    assert len(text) < 3_000_000
+    for row_number in (599, 600):
+        assert f'href="#cell-1-{row_number}-400"' in text
+        assert f'id="cell-1-{row_number}-400"' in text
+    assert text.count("This page shows 15 of 600 rows.") == 7
+    assert text.count("This page shows 14 of 600 rows.") == 1
+    assert text.count("Texts are cut after 1,000 characters.") == 1
+    assert "There is no room" not in text
+    assert f">{'x' * 1_000}…" in text
+    assert "whole answer as JSON</a> has every row that the SQL service gave" in text
+    assert f'<a href="{address}/whole">' in text
+    saved = SavedAnswer.model_validate_json(whole.content)
+    [*_, last] = saved.attempts
+    assert isinstance(last, QueryRecord)
+    assert last.answer == many.answer
+
+
+def test_the_page_says_when_a_row_with_a_mark_has_no_room() -> None:
+    columns = tuple(Column(name=f"c{n}", type="text") for n in range(300))
+    rows = ((*("x" * 2_000,) * 299, "7"),) * 2
+    marked = ((Cell(1, 2, "c299"),),)
+    filled = Filled(Answer(answer="7 [1].", assumptions=()), ("Row 2",), marked=marked)
+
+    text = saved_page(filled, [record(Result(columns=columns, rows=rows, cut=True))])
+
+    assert "This page shows 0 of 2 rows. There is no room for 1 row with a" in text
+    assert "The file that --saved names has every row that the SQL service gave" in text
+
+
+def test_the_whole_answer_opens_again_as_what_it_was(
+    page: TestClient,
+    asker: Asker,
+    tmp_path: Path,
+) -> None:
+    asker.may_answer.clear()
+    address = ask(page)
+    page.get(address)
+    asked = datetime.now(UTC)
+    let_it_answer(page, asker)
+    finished(page, address)
+    path = tmp_path / "answers.jsonl"
+    path.write_bytes(page.get(f"{address}/whole").content)
+    [saved] = read_answers(path)
+    text = TestClient(saved_app([saved]), PAGE).get("/").text
+
+    assert saved.asked_at < asked
+    assert "with the\nmodel stand-in.</p>" in text
+    assert "Cost: $0.2500" in text
+    assert "Scripted" not in text
+    assert "Nothing was paid." not in text
+
+
+def test_an_answer_saved_without_a_model_does_not_say_that_nothing_was_paid(
+    tmp_path: Path,
+) -> None:
+    asked = Asked(Stopped("The time was up."), [], 0.25)
+    saved = SavedAnswer.of(asked, "How many?", NOW, None)
+    path = tmp_path / "answers.jsonl"
+    path.write_text(saved.model_dump_json(exclude={"scripted"}), encoding="utf-8")
+
+    text = TestClient(saved_app(read_answers(path)), PAGE).get("/").text
+
+    assert "say with which model, or if a model was asked." in text
+    assert "Cost: $0.2500" in text
+    assert "Scripted" not in text
+    assert "Nothing was paid." not in text
 
 
 def test_an_answer_is_gone_after_its_time(

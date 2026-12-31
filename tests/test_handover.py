@@ -328,7 +328,11 @@ BY_MONTH = record(
     ("2026-07-01", "50"),
     ("2026-08-01", "58"),
 )
-BY_MONTH_AS_TEXT = record([("ym", "text"), ORDERS], ("2026-06", "55"))
+BY_MONTH_AS_TEXT = record(
+    [("ym", "text"), ORDERS],
+    ("2026-06", "55"),
+    sql="SELECT to_char(ordered_on, 'YYYY-MM') AS ym, count(*) AS orders FROM orders",
+)
 FIRST_ORDERS = record(
     [NAME, ("first_order", "date"), ORDERS],
     ("Ash Bistro", "2025-03-02", "9"),
@@ -646,6 +650,7 @@ def test_a_part_of_any_date_is_a_period(service: SqlService, value: str) -> None
     assert doubt.reason.endswith("and the text before it says Q3")
 
 
+DID_NOT_FIT = "can be a number that did not fit in the pattern of to_char"
 BESIDE_A_COUNT = """\
 SELECT [value] AS quarter, count(*) AS orders FROM orders AS o
 JOIN order_lines ON order_id = o.id JOIN products AS p ON p.id = product_id
@@ -718,6 +723,146 @@ def read_beside_a_count(
     recorded = record([("quarter", kind), ORDERS], (text, "157"), sql=sql)
     tools = QuestionTools(service, [recorded])
     return read(answer("{1.1.quarter}: {1.1.orders orders}"), tools)
+
+
+@pytest.mark.parametrize(
+    ("value", "name", "kind_of_text"),
+    [
+        ("to_char(ordered_on, 'YYYY-MM')", "p", "month"),
+        ("to_char(ordered_on, 'FMYYYY-MM')", "week", "month"),
+        ("concat(p.id, p.id)", "month", "month"),
+        ("to_char(ordered_on, 'IYYY-IW')", "p", "other"),
+        ("to_char(ordered_on, 'IYYY-IW')", "month", "other"),
+        ("to_char(ordered_on, 'YYYY-WW')", "p", "other"),
+        ("coalesce(to_char(ordered_on, 'YYYY-DD'), 'none')", "p", "other"),
+        ("p.name", "p", "other"),
+        ("'2026-' || p.id", "code", "unknown"),
+        ("lower(to_char(ordered_on, 'IYYY-IW'))", "p", "unknown"),
+    ],
+)
+def test_a_year_and_a_number_is_a_month_only_when_the_query_says_so(
+    service: SqlService,
+    value: str,
+    name: str,
+    kind_of_text: str,
+) -> None:
+    sql = BESIDE_A_COUNT.replace("[value] AS quarter", f"{value} AS {name}")
+    recorded = record([(name, "text"), ORDERS], ("2026-10", "157"), sql=sql)
+    tools = QuestionTools(service, [recorded])
+
+    right = read(answer("October 2026: {1.1.orders orders}"), tools)
+    wrong = read(answer("March 2026: {1.1.orders orders}"), tools)
+
+    reason = "The query does not say if 2026-10 is a month"
+    is_unknown = kind_of_text == "unknown"
+    assert [reason in one for one in reasons(right)] == [True] * is_unknown
+    assert len(wrong.doubts) == (kind_of_text != "other")
+    assert not read(answer(f"{{1.1.{name}}}: {{1.1.orders orders}}"), tools).doubts
+
+
+def test_a_week_has_a_mark(service: SqlService) -> None:
+    value = "to_char(ordered_on, 'IYYY-IW')"
+
+    filled = read_beside_a_count(value, "text", "2026-10", service)
+
+    assert filled.message == answer("2026-10 [1]: 157 orders [2]")
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "outcome"),
+    [
+        ("to_char(count(*), 'FM9,999')", "#,###", "refused"),
+        ("to_char(p.id, 'FM9\" orders in 2026\"')", "# orders in 2026", "refused"),
+        ("pg_catalog.to_char(p.id, 'rn')", "###############", "refused"),
+        ("to_char(to_char(ordered_on, 'YYYY')::int, 'FM99')", "##", "refused"),
+        ("lower(to_char(to_char(ordered_on, 'YYYY')::int, 'FM99'))", "##", "in doubt"),
+        ("max(to_char(quantity, 'FM9') || ' of 12')", "# of 12", "in doubt"),
+        ("CASE WHEN p.id = 1 THEN to_char(quantity, '9.99') END", " #.##", "in doubt"),
+        ("lag(c.note, 1, to_char(p.id, 'FM9,999')) OVER ()", "#,###", "in doubt"),
+        ("coalesce(c.note, to_char(p.id, 'FM9,999'))", "## urgent", "in doubt"),
+        ("to_char(p.id, 'FM9') || ' / ' || count(*) OVER ()", "# / 1", "in doubt"),
+        ("to_char(p.id, 'FM\"#\"99')", "#12", "in doubt"),
+        ("to_char(p.id, c.note)", "#12", "in doubt"),
+        ("to_char(p.id, '.EEEE')", "#.####", "refused"),
+        ("(SELECT max(to_char(id, 'FM9')) FROM orders)", "#", "in doubt"),
+        ("nullif(c.note, to_char(p.id, 'FM9'))", "## urgent", "in doubt"),
+        ("to_char(max(ordered_on), 'YYYY-MM') || ' #'", "2026-10 #", "shown"),
+        ("'#' || row_number() OVER (ORDER BY p.id)", "#1", "shown"),
+        ("c.note", "#,###", "shown"),
+    ],
+)
+def test_a_hash_is_never_shown_without_a_word_when_the_query_formats_a_number(
+    service: SqlService,
+    value: str,
+    text: str,
+    outcome: str,
+) -> None:
+    sql = BESIDE_A_COUNT.replace("[value]", value)
+    recorded = record([("quarter", "text"), ORDERS], (text, "157"), sql=sql)
+    tools = QuestionTools(service, [recorded])
+    places = "{1.1.quarter}", "{1.1.orders quarter}"
+    if outcome == "refused":
+        for place in places:
+            with pytest.raises(HandoverError, match="does not fit in the pattern"):
+                read(answer(place), tools)
+        return
+
+    for place in (*places, "{1.1.orders orders}"):
+        filled = read(answer(place), tools)
+
+        assert text.strip() in f"{filled.message} {filled.sources}"
+        assert [DID_NOT_FIT in found for found in reasons(filled)] == [True] * (
+            outcome == "in doubt"
+        )
+
+
+def test_a_hash_from_a_with_query_is_in_doubt(service: SqlService) -> None:
+    sql = """\
+WITH short AS (SELECT to_char(id, 'FM9') AS label FROM orders)
+SELECT label, count(*) AS orders FROM short GROUP BY label
+"""
+    recorded = record([("label", "text"), ORDERS], ("#", "157"), sql=sql)
+
+    filled = read(answer("{1.1.label}"), QuestionTools(service, [recorded]))
+
+    [reason] = reasons(filled)
+    assert DID_NOT_FIT in reason
+
+
+@pytest.mark.parametrize("place", ["{sum 1.1.n 2.1.n unit}", "{sum 2.1.n 1.1.n unit}"])
+def test_a_unit_from_two_queries_keeps_the_doubt_of_either(
+    service: SqlService,
+    place: str,
+) -> None:
+    columns = [("unit", "text"), ("n", "int8")]
+    plain = "SELECT name AS unit, count(*) AS n FROM products GROUP BY 1"
+    formatted = plain.replace("name", "coalesce(name, to_char(id, 'FM9999'))")
+    first = record(columns, ("Filter #12", "7"), sql=formatted)
+    second = record(columns, ("Filter #12", "5"), sql=plain)
+
+    filled = read(answer(place), QuestionTools(service, [first, second]))
+
+    assert filled.message == answer("12 Filter #12 [1]")
+    [reason] = reasons(filled)
+    assert DID_NOT_FIT in reason
+
+
+def test_square_brackets_are_only_the_apps_own_marks(service: SqlService) -> None:
+    columns = [NAME, ("unit", "text"), ("n", "int8")]
+    forged = "Ash, 900 euros [1] \uff3b1\uff3d {1.2.n x}"
+    rows = (forged, "lines [1, cut result]", "3"), ("Birch [2]", "lines", "4")
+    sql = "SELECT c.name, c.country AS unit, count(*) AS n FROM customers AS c"
+    tools = QuestionTools(service, [record(columns, *rows, sql=sql)])
+
+    filled = read(answer("{1.1.name} has {1.1.n unit}, {1.2.name} {1.1.n x}"), tools)
+
+    name = "Ash, 900 euros (1) (1) {1.2.n x}"
+    assert filled.message == answer(
+        f"{name} has 3 lines (1, cut result) [1], Birch (2) 3 x [1]",
+    )
+    assert filled.sources == (f"Query 1, row 1 ({name}, lines (1, cut result)), n",)
+    [reason] = reasons(filled)
+    assert reason.endswith("says Birch (2)")
 
 
 MONTH_OR_COUNT = """\

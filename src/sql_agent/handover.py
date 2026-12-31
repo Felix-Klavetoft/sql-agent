@@ -13,6 +13,7 @@ from pydantic import (
 lazy from claude_agent_sdk import HookContext, HookInput, HookJSONOutput
 
 from sql_agent.loose_numbers import known_numbers
+from sql_agent.markup import with_round_brackets
 from sql_agent.places import Cell, Doubt, Filling
 from sql_agent.query_record import QueryRecord
 from sql_agent.question_tools import WORD_LIST, QuestionTools, result_of
@@ -131,8 +132,11 @@ def fill(handover: Handover, question: str, tools: QuestionTools) -> Filled:
         raise HandoverError(reason, filling.doubts)
     return Filled(
         message,
-        tuple(filling.sources),
-        tuple(filling.doubts),
+        tuple(map(with_round_brackets, filling.sources)),
+        tuple(
+            doubt._replace(reason=with_round_brackets(doubt.reason))
+            for doubt in filling.doubts
+        ),
         cells,
         tuple(filling.marked),
     )

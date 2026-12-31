@@ -1,7 +1,10 @@
 from html import escape
 from string.templatelib import Template
-from unicodedata import category
+from types import MappingProxyType
+from unicodedata import category, name
 lazy from collections.abc import Iterable
+
+ROUND = MappingProxyType({"Ps": "(", "Pe": ")"})
 
 type Part = Template | str | int | Iterable[Part] | None
 
@@ -12,6 +15,17 @@ def visible(text: str, keep: str = "") -> str:
         if character in keep or character.isprintable() or category(character) == "Zs"
         else character.encode("unicode_escape").decode()
         for character in text
+    )
+
+
+def is_a_bracket(character: str) -> bool:
+    return character not in "{}" and "BRACKET" in name(character, "")
+
+
+def with_round_brackets(text: str) -> str:
+    return "".join(
+        ROUND.get(category(one), one) if is_a_bracket(one) else one
+        for one in text
     )
 
 

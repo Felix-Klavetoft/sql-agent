@@ -59,7 +59,7 @@ This runs everything in containers, and needs [Docker](https://docs.docker.com/e
 
 ### What a question costs
 
-The present version has been asked 136 times. Each time cost less than $0.01 to $0.09, and took 2 to 24 seconds. The cost is the SDK's own estimate and not an invoice. [decisions.md](docs/decisions.md#what-the-calls-to-the-model-have-cost) has every trial and measurement, also of earlier versions that cost more.
+With its present instructions, tools and model, the agent has been asked 137 times, last on 29 December 2026. The checks of an answer were last changed on 31 December, and the real model has not been asked since that change. Each time cost less than $0.01 to $0.09, and took 2 to 24 seconds. The cost is the SDK's own estimate and not an invoice. [decisions.md](docs/decisions.md#what-the-calls-to-the-model-have-cost) has every trial and measurement, also of earlier versions that cost more.
 
 A question stops after the reply that takes it past $0.50. A new one does not start when all questions together could pass $5, or when one user could pass $3 or 50 questions in 24 hours. [agent.md](docs/agent.md#limits) has every limit. The user is only a name that nobody checks.
 
@@ -139,6 +139,7 @@ The steps to start the containers were run with Docker on macOS and with Podman 
 
 ## Not tested yet
 
+- The real model with the present checks of an answer. [They were changed](docs/evaluation.md#the-present-result) after it was last asked.
 - More than four questions on the page to the real model. The page asks through the same code as the terminal.
 - How often the real model follows orders that are hidden in the data. It met some in [8 of the 60 runs](docs/sample-data.md#names-and-notes-that-give-orders) of the first evaluation and followed none, but that is too few to say.
 - Windows. It is not supported now, since parts of the project use functions that only macOS and Linux have, and it has not been tried there.

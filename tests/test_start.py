@@ -1,5 +1,6 @@
 import asyncio
 import io
+import signal
 import subprocess
 import sys
 from importlib.metadata import entry_points
@@ -8,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from sql_agent import query_check
+from sql_agent.stopping import let_a_closed_terminal_end_the_program
 
 CTRL_C_WHILE_IT_LOADS = """
 import os, signal, sys
@@ -68,3 +70,19 @@ def test_ctrl_c_while_the_query_check_waits_for_a_query_gives_one_line(
 
     with pytest.raises(SystemExit, match=r"^Stopped\.$"):
         query_check.main()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGHUP")
+def test_a_closed_terminal_stops_the_page_as_sigterm_does() -> None:
+    assert sys.platform != "win32"
+    stop = Mock()
+    sigterm = signal.signal(signal.SIGTERM, stop)
+    sighup = signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    try:
+        let_a_closed_terminal_end_the_program()
+        signal.raise_signal(signal.SIGHUP)
+    finally:
+        signal.signal(signal.SIGTERM, sigterm)
+        signal.signal(signal.SIGHUP, sighup)
+
+    stop.assert_called_once()

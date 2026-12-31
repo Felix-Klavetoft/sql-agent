@@ -30,13 +30,15 @@ PERIOD_PARTS = MappingProxyType(
         "q": "quarter",
         "month": "month",
         "mm": "month",
-        "fmmm": "month",
+        "yyyy-mm": "month",
         "week": "week",
         "iw": "week",
         "day": "day",
         "dd": "day",
     },
 )
+YEAR_FIRST = ("yyyy-", "iyyy-")
+OTHER_PART = "another part"
 OF_ONE_VALUE = frozenset({"abs", "ceil", "floor", "round", "trunc"})
 OF_SEVERAL_ROWS = frozenset(
     {"avg", "lag", "lead", "max", "min", "percentile_cont", "sum"},
@@ -300,9 +302,15 @@ def in_part(day: ast.Node, part: ast.Node | None = None, *, scope: Scope) -> Ori
     origin = origin_of(day, scope)._replace(part=None, measure=Measure.NUMBER)
     match part:
         case ast.A_Const(val=ast.String(sval=str(name))) if not DIGIT.search(name):
-            return origin._replace(part=PERIOD_PARTS.get(name.lower()))
+            return origin._replace(part=part_in(name))
         case _:
             return origin._replace(one_row=None)
+
+
+def part_in(pattern: str) -> str | None:
+    written = pattern.lower().replace("fm", "").replace('"', "").strip()
+    other = OTHER_PART if written.startswith(YEAR_FIRST) else None
+    return PERIOD_PARTS.get(written, other)
 
 
 @lru_cache

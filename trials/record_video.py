@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import socket
 import sys
 import time
@@ -22,6 +23,7 @@ from integration.server import IMAGE, run
 from sql_agent.command import ADDRESS_VARIABLE, KEY_VARIABLE, own_cost
 from sql_agent.handover import Answer
 from sql_agent.spending import Ledger
+from sql_agent.stopping import STOPS
 from sql_agent.usage_log import FOLDER_VARIABLE
 from trials.agent_tools import FAKE_KEY
 from trials.fake_model_api import serve_fake_model
@@ -451,6 +453,8 @@ def new_film(folder: Path) -> Generator[Film]:
 
 
 def main() -> None:
+    for number in STOPS:
+        signal.signal(number, signal.default_int_handler)
     key = os.environ.pop(KEY_VARIABLE, None)
     os.environ.pop(ADDRESS_VARIABLE, None)
     name, label, source = (

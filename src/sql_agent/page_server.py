@@ -8,10 +8,13 @@ import sys
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from http import HTTPStatus
 from importlib.resources import files
 from pathlib import Path
 from secrets import token_urlsafe
+from string.templatelib import Template
+from time import monotonic
 from typing import NamedTuple
 from urllib.parse import parse_qs
 lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -39,6 +42,7 @@ from sql_agent.command import (
     user,
 )
 from sql_agent.incoming import OWN_HOSTS, is_asked_for_as
+from sql_agent.markup import as_html
 from sql_agent.page import (
     Typed,
     answered,
@@ -51,6 +55,7 @@ from sql_agent.page import (
 )
 from sql_agent.saved_answers import SavedAnswer, SavedAnswersError, read_answers
 from sql_agent.spending import Ledger, SpendingFileError
+from sql_agent.stopping import let_a_closed_terminal_end_the_program
 lazy from sql_agent.markup import Part
 
 LAST_PORT = 65_535
@@ -59,6 +64,8 @@ READING = frozenset({"GET", "HEAD"})
 MAX_FORM_BYTES = 40_000
 KEPT_QUESTIONS = 10
 KEPT_SECONDS = 3600
+WAITED = "Seconds-Waited"
+HAS_EVERY_ROW = "has every row that the SQL service gave, with each text in full."
 HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": (
@@ -82,17 +89,18 @@ logger = logging.getLogger(__name__)
 
 type Ask = Callable[[Typed], Awaitable[Reply]]
 type Ending = AnswerAsText | Part
-type Kept = tuple[Typed, asyncio.Task[Ending]]
+type Kept = tuple[Typed, float, asyncio.Task[Ending]]
 
 
 class Reply(NamedTuple):
     asked: Asked
     cost: str
+    model: str
 
 
 class AnswerAsText(NamedTuple):
     line: bytes
-    cost: str
+    html: bytes
 
 
 class FormError(Exception):
@@ -208,7 +216,8 @@ def saved_app(answers: Sequence[SavedAnswer]) -> FastAPI:
         result = answered(
             saved.question,
             saved.asked(),
-            own_cost(saved.usd) if saved.model else "Nothing was paid.",
+            "Nothing was paid." if saved.scripted else own_cost(saved.usd),
+            t"The file that --saved names {HAS_EVERY_ROW}",
             saved_note(saved),
         )
         return html(saved.question, [saved_list(answers, number), result])
@@ -240,32 +249,54 @@ class Questions:
     kept: dict[str, Kept] = field(default_factory=dict[str, "Kept"])
 
     def start(self, typed: Typed) -> str:
-        if any(not task.done() for _, task in self.kept.values()):
+        if any(not task.done() for _, _, task in self.kept.values()):
             problem = (
                 "The page answers one question at a time. Wait for the one that is"
                 " running, and ask again."
             )
             raise FormError(HTTPStatus.CONFLICT, problem, typed)
         name = token_urlsafe()
-        task = asyncio.ensure_future(ending(self.ask, typed))
-        self.kept[name] = typed, task
+        task = asyncio.ensure_future(ending(self.ask, typed, whole_address(name)))
+        self.kept[name] = typed, monotonic(), task
         while len(self.kept) > KEPT_QUESTIONS:
             del self.kept[next(iter(self.kept))]
         asyncio.get_running_loop().call_later(KEPT_SECONDS, self.kept.pop, name, None)
         return name
 
+    def whole(self, name: str) -> bytes | None:
+        _, _, task = self.kept.get(name, (None, None, None))
+        end = task.result() if task and task.done() else None
+        return end.line if isinstance(end, AnswerAsText) else None
+
     async def stop(self) -> None:
-        for _, task in self.kept.values():
+        for _, _, task in self.kept.values():
             task.cancel()
             with suppress(asyncio.CancelledError, Exception):
                 await task
 
 
-async def ending(ask: Ask, typed: Typed) -> Ending:
+def whole_address(name: str) -> str:
+    return f"/questions/{name}/whole"
+
+
+def as_text(
+    typed: Typed,
+    asked_at: datetime,
+    reply: Reply,
+    whole: str,
+) -> AnswerAsText:
+    asked, cost, model = reply
+    line = SavedAnswer.of(asked, typed.question, asked_at, model).as_line()
+    rest = t'<a href="{whole}">The whole answer as JSON</a> {HAS_EVERY_ROW}'
+    html = as_html(answered(typed.question, asked, cost, rest))
+    return AnswerAsText(line.encode(), html.encode())
+
+
+async def ending(ask: Ask, typed: Typed, whole: str) -> Ending:
+    asked_at = datetime.now(UTC)
     try:
-        asked, cost = await ask(typed)
-        answer = SavedAnswer.of(asked, typed.question, datetime.now(UTC), None)
-        return AnswerAsText(answer.as_line().encode(), cost)
+        reply = await ask(typed)
+        return await asyncio.to_thread(as_text, typed, asked_at, reply, whole)
     except NotAskedError as error:
         return message("not-asked", "Not asked", str(error))
     except UnwantedToolsError as error:
@@ -276,23 +307,28 @@ async def ending(ask: Ask, typed: Typed) -> Ending:
         return message("stopped", "Stopped without an answer", text)
 
 
-def ended(typed: Typed, end: Ending) -> Part:
-    if isinstance(end, AnswerAsText):
-        asked = SavedAnswer.model_validate_json(end.line).asked()
-        return answered(typed.question, asked, end.cost)
-    return end
+def ended(end: Ending) -> Part:
+    return Template(end.html.decode()) if isinstance(end, AnswerAsText) else end
+
+
+def as_json(line: bytes | None) -> Response:
+    if line is None:
+        return not_found_page()
+    return Response(line, media_type="application/json")
+
+
+def form_with_spending(ledger: Ledger, typed: Typed, problem: str = "") -> Part:
+    try:
+        spent = spent_so_far(ledger)
+    except SpendingFileError as error:
+        spent = str(error)
+    return ask_form(typed, spent, MAX_QUESTION_CHARACTERS, problem)
 
 
 def live_app(ask: Ask, ledger: Ledger) -> FastAPI:
     questions = Questions(ask)
     app = new_app(questions.stop)
-
-    def form(typed: Typed, problem: str = "") -> Part:
-        try:
-            spent = spent_so_far(ledger)
-        except SpendingFileError as error:
-            spent = str(error)
-        return ask_form(typed, spent, MAX_QUESTION_CHARACTERS, problem)
+    form = partial(form_with_spending, ledger)
 
     def not_accepted(_request: Request, error: Exception) -> HTMLResponse:
         if not isinstance(error, FormError):
@@ -314,11 +350,17 @@ def live_app(ask: Ask, ledger: Ledger) -> FastAPI:
     async def show(name: str) -> HTMLResponse:
         if name not in questions.kept:
             return not_found_page()
-        typed, task = questions.kept[name]
+        typed, started, task = questions.kept[name]
         if not task.done():
             content = working(typed.question)
-            return html("Working on it", content, HTTPStatus.ACCEPTED)
-        return html(typed.question, [form(typed), ended(typed, task.result())])
+            response = html("Working on it", content, HTTPStatus.ACCEPTED)
+            response.headers[WAITED] = f"{monotonic() - started:.0f}"
+            return response
+        return html(typed.question, [form(typed), ended(task.result())])
+
+    @app.get("/questions/{name}/whole")
+    async def show_whole(name: str) -> Response:
+        return as_json(questions.whole(name))
 
     return app
 
@@ -368,7 +410,8 @@ def asker(given: argparse.Namespace, ledger: Ledger) -> Ask:
     async def ask(typed: Typed) -> Reply:
         asking = Asking(given.service, typed.user, model, ledger).within_daily_limits()
         asked = await ask_and_log(typed.question, asking)
-        return Reply(asked, f"{cost(asked, ledger)}Asked with the model {model.name}.")
+        text = f"{cost(asked, ledger)}Asked with the model {model.name}."
+        return Reply(asked, text, model.name)
 
     return ask
 
@@ -407,6 +450,7 @@ def main() -> None:
         server_header=False,
     )
     host = f"[{given.host}]" if ":" in given.host else given.host
+    let_a_closed_terminal_end_the_program()
     with listen(given.host, given.port) as listener:
         in_use = listener.getsockname()[1]
         sys.stdout.write(

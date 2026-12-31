@@ -20,9 +20,16 @@ from sql_agent.agent_program import (
     UnwantedToolsError,
     leave_out_late_answers,
 )
-from sql_agent.command import dollars, model_access, open_ledger
+from sql_agent.command import (
+    OWN_LEDGER,
+    dollars,
+    model_access,
+    open_ledger,
+    other_use,
+)
 from sql_agent.service_client import ServiceError, SqlService, http_client
 from sql_agent.spending import NoRoomError, SpendingFileError
+from sql_agent.stopping import run_until_stopped
 lazy from evaluation.questions import Question
 lazy from evaluation.results import Run, Setup
 lazy from sql_agent.spending import Ledger
@@ -193,11 +200,11 @@ def main(*, scripted: bool = False) -> None:
     given = arguments()
     access = model_access()
     ledger = open_ledger(given.spending, given.limit, "evaluation")
-    if given.results.exists() and given.results.samefile(ledger.path):
-        sys.exit(f"{given.results} is also the spending file. Name another file.")
+    if problem := other_use(given.results, ledger.path, OWN_LEDGER):
+        sys.exit(problem)
     try:
         setup = asyncio.run(setup_of(given.model, given.seed, scripted=scripted))
-        asyncio.run(evaluate(given, setup, ledger, access))
+        run_until_stopped(evaluate(given, setup, ledger, access))
     except (ServiceError, httpx2.InvalidURL) as error:
         sys.exit(f"{given.service}: {with_notes(error)}")
     except (

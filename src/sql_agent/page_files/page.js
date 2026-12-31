@@ -6,13 +6,12 @@ const form = document.querySelector("form.ask");
 
 function waitForTheAnswer() {
   const time = document.getElementById("time");
-  const started = Date.now();
   const timer = setInterval(async () => {
-    const seconds = Math.round((Date.now() - started) / 1000);
-    time.textContent = `${seconds} s`;
     try {
       const page = await fetch(location.href, { cache: "no-store" });
-      if (page.status !== 202) {
+      if (page.status === 202) {
+        time.textContent = `${page.headers.get("Seconds-Waited")} s`;
+      } else {
         clearInterval(timer);
         location.reload();
       }

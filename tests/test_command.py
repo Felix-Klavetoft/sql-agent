@@ -452,20 +452,55 @@ def test_an_answer_is_never_saved_in_the_spending_list(
     assert terminal.events() == []
 
 
-def test_ctrl_c_stops_a_question_and_keeps_its_dollar(
+@pytest.mark.parametrize(
+    "name",
+    ["questions", "questions.old", "queries", "queries.old", "link/x/../questions"],
+)
+@pytest.mark.parametrize("is_there", [False, True])
+@pytest.mark.parametrize("option", ["save", "spending"])
+def test_a_usage_log_is_never_used_for_something_else(
     terminal: Terminal,
     log_folder: Path,
+    name: str,
+    option: str,
+    *,
+    is_there: bool,
+) -> None:
+    (log_folder / "x").mkdir(parents=True)
+    folder = log_folder.parent if "/" in name else log_folder
+    (log_folder.parent / "link").symlink_to(log_folder)
+    path = f"{folder}/{name}.jsonl"
+    if is_there:
+        Path(path).touch()
+
+    with pytest.raises(SystemExit) as stop:
+        terminal.ask(options=(f"--{option}={path}",))
+
+    text = str(stop.value.code)
+    if option == "save" or is_there:
+        assert text == f"{path} is also a usage log. Name another file."
+    else:
+        assert text.startswith("There is no file")
+    assert terminal.events() == []
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_a_stopped_question_ends_its_program_and_keeps_its_dollar(
+    terminal: Terminal,
+    log_folder: Path,
+    name: str,
 ) -> None:
     assert sys.platform != "win32"
+    number = signal.Signals[name]
 
-    def press_ctrl_c() -> None:
-        signal.pthread_kill(main_thread().ident or 0, signal.SIGINT)
+    def send_the_signal() -> None:
+        signal.pthread_kill(main_thread().ident or 0, number)
         time.sleep(30)
 
     before = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         with pytest.raises(SystemExit) as stop:
-            terminal.ask(Reply(wait=press_ctrl_c))
+            terminal.ask(Reply(wait=send_the_signal))
     finally:
         signal.signal(signal.SIGINT, before)
 

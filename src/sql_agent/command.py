@@ -23,7 +23,8 @@ from sql_agent.saved_answers import SavedAnswer, SavedAnswersError, add_text
 from sql_agent.screen import screen
 from sql_agent.service_client import ServiceError, SqlService, http_client
 from sql_agent.spending import DailyLimit, Ledger, NoRoomError, SpendingFileError
-from sql_agent.usage_log import QuestionLine, UsageLog
+from sql_agent.stopping import run_until_stopped
+from sql_agent.usage_log import QuestionLine, UsageLog, log_files
 from sql_agent.users import (
     DEFAULT_USER,
     QUESTIONS_PER_DAY,
@@ -31,6 +32,7 @@ from sql_agent.users import (
     USER_FORM,
     is_user_name,
 )
+from sql_agent.whole_lines import is_same_file
 
 KEY_VARIABLE = "ANTHROPIC_API_KEY"
 ADDRESS_VARIABLE = "ANTHROPIC_BASE_URL"
@@ -150,6 +152,14 @@ def model_access() -> dict[str, str]:
     return access
 
 
+def other_use(path: Path, *lists: Path) -> str | None:
+    if any(is_same_file(path, one) for one in lists):
+        return f"{path} is also the spending list. Name another file."
+    if any(is_same_file(path, one) for one in log_files()):
+        return f"{path} is also a usage log. Name another file."
+    return None
+
+
 def open_ledger(
     chosen: Path | None,
     limit_usd: float,
@@ -169,6 +179,8 @@ def open_ledger(
             )
     elif not chosen.is_file():
         sys.exit(f"There is no file {chosen}. Create an empty one to start a new list.")
+    elif problem := other_use(chosen):
+        sys.exit(problem)
     return Ledger(chosen or OWN_LEDGER, purpose, limit_usd)
 
 
@@ -289,13 +301,15 @@ def main(*, scripted: bool = False) -> None:
         model=Model(given.model, model_access()),
         ledger=open_ledger(given.spending, given.limit),
     ).within_daily_limits()
-    if given.save and given.save.exists() and given.save.samefile(asking.ledger.path):
-        sys.exit(f"{given.save} is also the spending list. Name another file.")
+    if given.save and (
+        problem := other_use(given.save, asking.ledger.path, OWN_LEDGER)
+    ):
+        sys.exit(problem)
     asked_at = datetime.now(UTC)
     try:
         if given.save:
             add_text(given.save, "")
-        asked = asyncio.run(ask_and_log(given.question, asking))
+        asked = run_until_stopped(ask_and_log(given.question, asking))
         not_saved = None
         if given.save:
             model = None if scripted else given.model

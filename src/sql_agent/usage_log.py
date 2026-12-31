@@ -19,8 +19,10 @@ from sql_agent.query_check import (
     QueryRejectedError,
     parse,
 )
+from sql_agent.whole_lines import add_lines
 
 FOLDER_VARIABLE = "SQL_AGENT_LOG_FOLDER"
+LOGS = ("questions", "queries")
 OWN_FOLDER = Path.home() / ".sql-agent"
 KNOWN_NAMES = frozenset(
     {SCHEMA, *VIEWS, *FUNCTIONS.names, *TYPES.names}.union(*VIEWS.values()),
@@ -61,21 +63,24 @@ class UsageLog:
     max_bytes: int = 10_000_000
 
     def write(self, line: QueryLine | QuestionLine) -> None:
-        folder = Path(os.environ.get(FOLDER_VARIABLE) or OWN_FOLDER)
-        path = folder / f"{self.name}.jsonl"
+        path, earlier = files_of(self.name)
         text = line.model_dump_json().encode() + b"\n"
         try:
-            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if path.exists() and path.stat().st_size + len(text) > self.max_bytes:
-                path.replace(folder / f"{self.name}.old.jsonl")
-            with os.fdopen(open_for_the_owner(path), "ab") as file:
-                file.write(text)
+                path.replace(earlier)
+            add_lines(path, text)
         except OSError as error:
             logger.warning("the usage log cannot be written: %s", error.strerror)
 
 
-def open_for_the_owner(path: Path) -> int:
-    return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, mode=0o600)
+def files_of(log: str) -> tuple[Path, Path]:
+    folder = Path(os.environ.get(FOLDER_VARIABLE) or OWN_FOLDER)
+    return folder / f"{log}.jsonl", folder / f"{log}.old.jsonl"
+
+
+def log_files() -> list[Path]:
+    return [path for log in LOGS for path in files_of(log)]
 
 
 def without_values(sql: str) -> str | None:

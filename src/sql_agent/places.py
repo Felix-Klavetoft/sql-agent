@@ -13,12 +13,15 @@ from sql_agent.loose_numbers import (
     is_money_or_percent,
     loose_numbers,
 )
+from sql_agent.markup import with_round_brackets
+from sql_agent.overflow import overflow_in
 from sql_agent.periods import (
     AMOUNT,
     OTHER_PLACE,
     PARTS,
     PERIOD_PLACE,
     added,
+    is_unclear,
     mentions,
     of_date,
     of_number,
@@ -29,6 +32,7 @@ from sql_agent.query_record import QueryRecord
 from sql_agent.query_runner import Column
 from sql_agent.question_tools import result_of, rows_that_fit
 lazy from sql_agent.loose_numbers import Known
+lazy from sql_agent.overflow import Overflow
 lazy from sql_agent.periods import Period, Periods
 lazy from sql_agent.query_runner import Result, Row
 lazy from sql_agent.question_tools import Attempt
@@ -78,6 +82,9 @@ YEAR_DIGITS = 4
 WHOLE = 100
 NO_UNIT = "no unit was given, such as euros, customers or %"
 
+OVERFLOW = (
+    "a # in it or in its row can be a number that did not fit in the pattern of to_char"
+)
 type ByColumn = dict[str, set[str]]
 
 
@@ -121,8 +128,14 @@ class Field(NamedTuple):
         return {} if self.origin.is_of_several_rows else self.date
 
     @property
+    def written(self) -> Period:
+        if not self.value or self.type != "text" or self.origin.one_row is OneRow.NAME:
+            return {}
+        return of_text(self.value, self.origin.part or self.part)
+
+    @property
     def date(self) -> Period:
-        if self.value and self.type == "text" and (period := of_text(self.value)):
+        if period := self.written:
             return period
         if not self.value or not self.part:
             return {}
@@ -143,7 +156,8 @@ class Field(NamedTuple):
         if self.column.is_number or text.isdecimal():
             return False
         if self.origin.one_row is OneRow.DATE:
-            return self.type in DATES or bool(of_text(self.value or ""))
+            is_clear = bool(self.written) and not is_unclear(self.written)
+            return self.type in DATES or is_clear
         return self.origin.one_row is OneRow.NAME
 
     def label(self) -> str | None:
@@ -163,6 +177,7 @@ class Found(NamedTuple):
     field: Field
     text: str
     fields: tuple[Field, ...]
+    overflow: Overflow
     in_every_row: bool = False
 
     @property
@@ -406,8 +421,15 @@ def find(
         fields_of(attempt, result, one)
         for one in (result.rows if in_every_row else [row])
     ]
+    overflow = overflow_in(attempt.sql)
+    if "#" in text and cell.column in overflow.certain_in:
+        message = (
+            f"{cell} is {short(text)}, and PostgreSQL writes # when a number does not"
+            " fit in the pattern of to_char"
+        )
+        raise PlaceError(message)
     fields = tuple(chain.from_iterable(rows))
-    return Found(cell, result, rows[0][at], text, fields, in_every_row)
+    return Found(cell, result, rows[0][at], text, fields, overflow, in_every_row)
 
 
 def check_unit(unit: str) -> None:
@@ -636,6 +658,7 @@ class Filling:
                 for name in self.names_in(part):
                     said.name(self.columns[name], name)
                 line.append(self.name.sub(OTHER_PLACE, CONTROL.sub(" ", part)))
+                parts[at] = with_round_brackets(part)
             elif value := values[at // 2]:
                 placed.append(Placed(part, value))
                 line.append(placed[-1].sign())
@@ -659,10 +682,13 @@ class Filling:
             said.name([first.column.name], first.field.label() or "")
         else:
             self.compare(placed, said)
+        is_marked = value.needs_a_mark or value.source() in self.sources
+        shown = value.text + value.source() * is_marked
+        self.look_for_overflow(placed.place, value, shown)
         if not value.needs_a_mark and value.source() not in self.sources:
-            return value.text
+            return with_round_brackets(value.text)
         cut = ", cut result" if any(one.result.cut for one in value.found) else ""
-        return f"{value.text} [{self.mark(value)}{cut}]"
+        return f"{with_round_brackets(value.text)} [{self.mark(value)}{cut}]"
 
     def mark(self, value: Value) -> int:
         source = value.source()
@@ -675,6 +701,11 @@ class Filling:
         doubt = Doubt(place, self.mark(value), reason)
         if doubt not in self.doubts:
             self.doubts.append(doubt)
+            self.look_for_overflow(place, value, reason)
+
+    def look_for_overflow(self, place: str, value: Value, shown: str) -> None:
+        if "#" in shown and any(one.overflow.is_possible for one in value.found):
+            self.doubt(place, value, OVERFLOW)
 
     def compare(self, placed: Placed, said: Said) -> None:
         place, value = placed
@@ -698,4 +729,10 @@ class Filling:
         for at, (place, value) in zip(places, amounts, strict=True):
             if other := other_period(line, at, said, value.periods()):
                 own = by_column(field for field in value.fields() if field.period)
-                self.doubt(place, value, not_its_row(own, other))
+                unclear = by_column(f for f in value.fields() if is_unclear(f.period))
+                reason = not_its_row(own, other)
+                if unclear:
+                    reason += (
+                        f". The query does not say if {listed(unclear)} is a month"
+                    )
+                self.doubt(place, value, reason)

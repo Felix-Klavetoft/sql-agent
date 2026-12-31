@@ -468,8 +468,9 @@ def test_only_a_run_that_the_outcome_leaves_open_is_read(tmp_path: Path) -> None
     }
 
 
-def test_the_verdicts_never_go_into_the_file_with_the_runs(
+def test_the_verdicts_never_go_into_a_file_with_something_else(
     tmp_path: Path,
+    log_folder: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     results, spending = tmp_path / "results.jsonl", tmp_path / "spending.jsonl"
@@ -477,10 +478,14 @@ def test_the_verdicts_never_go_into_the_file_with_the_runs(
     spending.touch()
     before = results.read_bytes()
     monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
-    for taken in (results, spending):
+    for taken, use in (
+        (results, "has the runs in it"),
+        (spending, "is also the spending list"),
+        (log_folder / "queries.old.jsonl", "is also a usage log"),
+    ):
         options = [f"--verdicts={taken}", f"--spending={spending}", "--limit=1"]
         monkeypatch.setattr(sys, "argv", ["judge", str(results), *options])
-        with pytest.raises(SystemExit, match="has something else in it"):
+        with pytest.raises(SystemExit, match=use):
             main()
 
     assert results.read_bytes() == before
