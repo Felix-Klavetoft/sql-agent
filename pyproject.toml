@@ -61,7 +61,7 @@ layers = [
     "query_runner",
     "column_origins | periods",
     "query_check | sample_data | agent_program | spending | loose_numbers | users | markup",
-    "tool_names | incoming | api_key",
+    "tool_names | incoming | api_key | whole_lines",
 ]
 exhaustive = true
 

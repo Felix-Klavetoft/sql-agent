@@ -1,3 +1,4 @@
+import json
 import signal
 import sys
 import threading
@@ -9,6 +10,7 @@ lazy from pathlib import Path
 import pytest
 
 from sql_agent.spending import Ledger, NoRoomError
+from tests.full_disk import full_disk
 from trials.agent_tools import FAKE_KEY, fake_model_access
 from trials.fake_model_api import FINAL_TEXT, Reply, ToolCall, serve_fake_model
 from trials.question_cost import (
@@ -18,6 +20,7 @@ from trials.question_cost import (
     TRIAL_LIMIT_USD,
     Answer,
     Trial,
+    read_answers,
     run_trial,
     trial_in,
     trial_ledger,
@@ -228,6 +231,47 @@ def test_question_with_a_result_is_not_paid_for_again(ledger: Ledger) -> None:
 
     assert api.model_requests == []
     assert ledger.spent() == spent
+
+
+def test_a_cost_that_cannot_be_listed_stops_the_trial(ledger: Ledger) -> None:
+    ledger.path.write_text("\n" * 100_000)
+    answers = ledger.path.with_name("answers.jsonl")
+
+    with full_disk() as leave_room:
+        replies = [Reply(wait=partial(leave_room, ledger.path, 20))]
+        with serve_fake_model(replies) as api:
+            trial = Trial(ledger, answers, fake_model_access(api), one_row)
+            with pytest.raises(SystemExit) as stop:
+                run_trial(trial, QUESTIONS)
+
+    assert "is not in the list, so $1.00 stays reserved" in str(stop.value)
+    assert len(api.model_requests) == 1
+    assert [entry["answer"] for entry in read_answers(answers)] == [FINAL_TEXT]
+    assert ledger.spent() == {PURPOSE: 1.0}
+
+
+def test_an_answer_that_cannot_be_saved_is_not_lost(ledger: Ledger) -> None:
+    answers = ledger.path.with_name("answers.jsonl")
+    earlier = {"question": "earlier", "outcome": "success", "answer": "x" * 9000}
+    answers.write_text(f"{json.dumps(earlier)}\n")
+    before = answers.read_bytes()
+
+    with full_disk() as leave_room:
+        replies = [Reply(wait=partial(leave_room, answers, 20))]
+        with serve_fake_model(replies) as api:
+            trial = Trial(ledger, answers, fake_model_access(api), one_row)
+            with pytest.raises(SystemExit) as stop:
+                run_trial(trial, QUESTIONS)
+
+    assert len(api.model_requests) == 1
+    assert json.loads(str(stop.value).splitlines()[-1])["answer"] == FINAL_TEXT
+    assert answers.read_bytes() == before
+    with serve_fake_model([]) as api:
+        run_trial(replace(trial, access=fake_model_access(api)), (QUESTION,))
+    assert [entry["question"] for entry in read_answers(answers)] == [
+        "earlier",
+        QUESTION.name,
+    ]
 
 
 def test_a_new_folder_starts_without_the_recorded_runs(tmp_path: Path) -> None:

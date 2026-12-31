@@ -2,6 +2,7 @@ import re
 from decimal import Decimal
 from fractions import Fraction
 from itertools import chain, takewhile
+from math import floor
 from types import MappingProxyType
 from typing import NamedTuple
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -227,7 +228,7 @@ class Value(NamedTuple):
     @property
     def needs_a_mark(self) -> bool:
         first = self.found[0]
-        if not self.is_amount and self.text == short(first.text):
+        if not self.is_amount:
             has_digit = any(character.isdigit() for character in self.text)
             return has_digit and not first.field.needs_no_mark
         return True
@@ -333,11 +334,20 @@ def fields_of(attempt: QueryRecord, result: Result, row: Row) -> tuple[Field, ..
     return tuple(map(Field, result.columns, row, origins, strict=True))
 
 
+def before_unit(text: str, unit: str) -> str:
+    return f"{text}{'' if unit == '%' else ' '}{unit}"
+
+
+def rounded(number: Fraction, decimals: int) -> Fraction:
+    steps = 10**decimals
+    nearest = floor(abs(number) * steps + Fraction(1, 2))
+    return Fraction(-nearest if number < 0 else nearest, steps)
+
+
 def as_text(number: Fraction, decimals: int, unit: str) -> str:
     if not unit:
-        return f"{round(number, decimals):.{decimals}f}"
-    space = "" if unit == "%" else " "
-    return f"{round(number, decimals):,.{decimals}f}{space}{unit}"
+        return f"{rounded(number, decimals):.{decimals}f}"
+    return before_unit(f"{rounded(number, decimals):,.{decimals}f}", unit)
 
 
 def is_whole(result: Result) -> bool:
@@ -406,6 +416,24 @@ def check_unit(unit: str) -> None:
         raise PlaceError(message)
 
 
+def unit_of(unit: str, found: tuple[Found, ...], attempts: Sequence[Attempt]) -> str:
+    column = Column(name=unit, type="text")
+    without = {one.cell.query for one in found if column not in one.result.columns}
+    if without == {one.cell.query for one in found}:
+        check_unit(unit)
+        return unit
+    if without:
+        queries = " and ".join(f"query {query}" for query in sorted(without))
+        message = f"the unit is the column {unit}, and there is none in {queries}"
+        raise PlaceError(message)
+    cells = [one.cell._replace(column=unit) for one in found]
+    units = sorted({find(cell, attempts).text for cell in cells})
+    if len(units) > 1:
+        message = f"the values have different units, {' and '.join(units)}"
+        raise PlaceError(message)
+    return units[0]
+
+
 def with_unit(
     number: Fraction,
     found: tuple[Found, ...],
@@ -415,15 +443,7 @@ def with_unit(
     decimals = max(one.decimals() for one in found)
     if not unit:
         return Value(as_text(number, decimals, unit), found, doubts=(NO_UNIT,))
-    if not all(Column(name=unit, type="text") in one.result.columns for one in found):
-        check_unit(unit)
-        return Value(as_text(number, decimals, unit), found)
-    cells = [one.cell._replace(column=unit) for one in found]
-    units = sorted({find(cell, attempts).text for cell in cells})
-    if len(units) > 1:
-        message = f"the values have different units, {' and '.join(units)}"
-        raise PlaceError(message)
-    return Value(as_text(number, decimals, units[0]), found)
+    return Value(as_text(number, decimals, unit_of(unit, found, attempts)), found)
 
 
 def calculate(
@@ -480,15 +500,18 @@ def value_at(place: str, attempts: Sequence[Attempt]) -> Value:
     )
     if calculation:
         return calculate(calculation, found, unit, attempts)
-    text = short(found[0].text)
     if found[0].column.is_number:
         number = found[0].number()
         if not found[0].field.is_part_of_a_date:
             return with_unit(number, found, unit, attempts)
-        if unit:
-            check_unit(unit)
-            text = f"{text} {unit}"
-    return Value(text, found, is_amount=False)
+    value = Value(short(found[0].text), found, is_amount=False)
+    is_own_name = found[0].column == Column(name=unit, type="text")
+    if not unit or (is_own_name and not value.needs_a_mark):
+        return value
+    if is_own_name:
+        check_unit(unit)
+    word = unit if is_own_name else unit_of(unit, found, attempts)
+    return value._replace(text=before_unit(value.text, word))
 
 
 def by_column(fields: Iterable[Field]) -> ByColumn:

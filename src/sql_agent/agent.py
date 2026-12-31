@@ -26,7 +26,7 @@ lazy from sql_agent.agent_program import Tokens
 lazy from sql_agent.handover import Filled
 lazy from sql_agent.question_tools import Attempt
 lazy from sql_agent.service_client import NoServiceError, SqlService
-lazy from sql_agent.spending import Ledger
+lazy from sql_agent.spending import Ledger, SpendingFileError
 
 EFFORT: Final = "medium"
 MAX_REPLIES = 1 + len(VIEWS) + MAX_QUERIES + 1 + MAX_CORRECTIONS + 1
@@ -104,6 +104,7 @@ class Asked(NamedTuple):
     usd: float | None
     no_service: NoServiceError | None = None
     tokens: Tokens | None = None
+    unlisted: SpendingFileError | None = None
 
 
 async def ask(
@@ -129,15 +130,16 @@ async def ask(
             stderr=ignore_line,
         )
         program = await run_program(question, options, root, seconds)
-    if program.final_usd is not None:
-        ledger.settle(run, model.name, program.final_usd)
+    usd = program.final_usd
+    unlisted = None if usd is None else ledger.settle(run, model.name, usd)
     outcome = check.accepted or stopped(program.outcome)
     return Asked(
         outcome,
         tools.attempts,
-        program.final_usd,
+        usd,
         tools.no_service,
         program.tokens,
+        unlisted,
     )
 
 

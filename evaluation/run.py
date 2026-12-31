@@ -135,7 +135,7 @@ def show_cost(usd: float | None) -> str:
 
 def tell(run: Run) -> None:
     sys.stdout.write(
-        f"{run.question}, {run.method}, run {run.run}: {run.outcome},"
+        f"{run.job}: {run.outcome},"
         f" {run.seconds} s, {show_cost(run.usd)}\n",
     )
     sys.stdout.flush()

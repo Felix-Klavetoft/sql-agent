@@ -1,5 +1,6 @@
 import os
 import sys
+from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
 lazy import fcntl
@@ -8,6 +9,7 @@ lazy from pathlib import Path
 
 from pydantic import ValidationError
 
+from sql_agent.whole_lines import write_whole
 lazy from evaluation.questions import Model
 
 
@@ -16,7 +18,7 @@ class SavedFileError(Exception):
 
 
 @dataclass(frozen=True)
-class SavedFile[T: Model]:
+class SavedFile[T: Model](ABC):
     path: Path
     form: type[T]
 
@@ -61,10 +63,19 @@ class SavedFile[T: Model]:
                 raise SavedFileError(message) from None
         return saved
 
+    @abstractmethod
+    def name_of(self, one: T) -> str: ...
+
     def add(self, one: T) -> None:
-        with self.path.open("ab+") as file:
-            start = b""
-            if file.tell():
-                file.seek(-1, os.SEEK_END)
-                start = b"" if file.read() == b"\n" else b"\n"
-            file.write(start + one.model_dump_json().encode() + b"\n")
+        line = f"{one.model_dump_json()}\n"
+        try:
+            with self.path.open("ab+", buffering=0) as file:
+                write_whole(file, line.encode())
+        except OSError as error:
+            sys.stderr.write(
+                f"{self.name_of(one)} is paid for and is not in {self.path}."
+                f" Add this line to the file to keep it:\n{line}",
+            )
+            sys.stderr.flush()
+            message = f"{self.path} cannot be written: {error.strerror}."
+            raise SavedFileError(message) from None

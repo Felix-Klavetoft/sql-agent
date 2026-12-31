@@ -248,7 +248,9 @@ Each finished run is one line of JSON in the results file:
 
 **What is not a run.** When the model's API or the SQL service does not work, also when only a look at the views failed, the run is not saved and the command stops. No new run starts after the failed one has ended. Until then another one can start, and those that are under way finish first. The question is asked again the next time. If something was paid for runs that were not saved, the message says how many they are and what they count as. A run that a limit stopped is saved, and it is not asked again.
 
-**What it costs.** Each run reserves $1 in the spending file before it starts, and the cost replaces it afterwards, [as for a single question](agent.md#what-has-been-spent). A run that would pass `--limit` does not start. Four runs at the same time reserve $4, so the command can stop while up to that much is left. When it ends, `Spent so far` has only what was paid. Dollars that are still reserved, because a cost is not known or another command is running, are named after it.
+**A run that cannot be saved.** When the results file cannot be written, such as on a full disk, no new run starts. The command names each finished run that is not in the file and writes its line to the errors. Add the line to the file, and the run is not asked again. The judge's command does the same with a verdict.
+
+**What it costs.** Each run reserves $1 in the spending file before it starts, and the cost replaces it afterwards, [as for a single question](agent.md#what-has-been-spent). If the cost cannot be written, the run is saved and the command stops. A run that would pass `--limit` does not start. Four runs at the same time reserve $4, so the command can stop while up to that much is left. When it ends, `Spent so far` has only what was paid. Dollars that are still reserved, because a cost is not known or another command is running, are named after it.
 
 ### The simpler method
 

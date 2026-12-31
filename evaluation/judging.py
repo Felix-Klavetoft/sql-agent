@@ -4,7 +4,7 @@ import time
 from datetime import UTC, datetime
 from enum import StrEnum, auto
 from hashlib import sha256
-from typing import Annotated, NamedTuple
+from typing import Annotated, NamedTuple, override
 lazy from collections.abc import Callable, Iterable, Mapping
 lazy from pathlib import Path
 
@@ -14,7 +14,7 @@ from pydantic import StringConstraints, ValidationError
 from evaluation.comparison import Match
 from evaluation.correct_rows import rows_for
 from evaluation.labelled_texts import LabelledAssumption
-from evaluation.paid_work import Lost, NotMeasuredError, do_all, paid
+from evaluation.paid_work import Done, Lost, NotMeasuredError, do_all, paid
 from evaluation.questions import QUESTIONS, Model, WithAnswer, WithoutAnswer
 from evaluation.requirements import requirements
 from evaluation.saved_file import SavedFile, SavedFileError
@@ -185,6 +185,10 @@ class VerdictsFile(SavedFile[Verdict]):
     def __init__(self, path: Path) -> None:
         super().__init__(path, Verdict)
 
+    @override
+    def name_of(self, one: Verdict) -> str:
+        return f"A verdict on {one.question}"
+
     def of_one_judge(self, judge: Judge | None = None) -> dict[str, Verdict]:
         verdicts = self.saved()
         judge = judge or (verdicts[0].judge if verdicts else None)
@@ -214,7 +218,7 @@ async def ask_judge(
     judge: Judge,
     access: Mapping[str, str],
     ledger: Ledger,
-) -> Verdict | Lost:
+) -> Done[Verdict] | Lost:
     judged_at = datetime.now(UTC)
     start = time.monotonic()
     paid_run = ledger.reserve(judge.model, RESERVED_USD)
@@ -226,12 +230,11 @@ async def ask_judge(
         JUDGE_EFFORT,
     )
     usd = program.final_usd
-    if usd is not None:
-        ledger.settle(paid_run, judge.model, usd)
+    unlisted = None if usd is None else ledger.settle(paid_run, judge.model, usd)
     reply = reply_of(program)
     if isinstance(reply, Stopped):
         if not reply.by_a_limit:
-            return Lost(NotMeasuredError(reply.reason), paid(usd))
+            return Lost(NotMeasuredError(reply.reason), paid(None if unlisted else usd))
         reply = Reply(
             reason=f"No verdict: {reply.reason}",
             verdict=Ruling.UNCLEAR,
@@ -239,7 +242,7 @@ async def ask_judge(
         )
     question = QUESTIONS[one.question]
     has_assumptions = isinstance(question, WithAnswer) and question.assumptions
-    return Verdict(
+    verdict = Verdict(
         checksum=one.checksum,
         judge=judge,
         question=one.question,
@@ -251,6 +254,7 @@ async def ask_judge(
         seconds=round(time.monotonic() - start, 1),
         usd=usd,
     )
+    return Done(verdict, unlisted)
 
 
 class Judging(NamedTuple):
@@ -265,7 +269,7 @@ class Judging(NamedTuple):
         at_once: int,
         tell: Callable[[Verdict], None],
     ) -> None:
-        async def ask(one: ToJudge) -> Verdict | Lost:
+        async def ask(one: ToJudge) -> Done[Verdict] | Lost:
             return await ask_judge(one, self.judge, self.access, self.ledger)
 
         def save(verdict: Verdict) -> None:

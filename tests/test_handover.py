@@ -209,6 +209,58 @@ def test_the_app_fills_in_the_values_of_the_rows(
     assert not filled.doubts
 
 
+@pytest.mark.parametrize(
+    ("place", "text"),
+    [
+        ("{1.1.amount kronor}", "1,234.50 kronor [1]"),
+        ("{1.1.amount currency}", "1,234.50 SEK [1]"),
+        ("{1.1.share %}", "12.5% [1]"),
+        ("{1.1.year currency}", "2026 SEK [1]"),
+        ("{1.1.name customer}", "Ash Bistro customer"),
+        ("{1.1.currency currency}", "SEK"),
+        ("{1.1.customers customers}", "60 customers [1]"),
+    ],
+)
+def test_a_unit_after_a_text_is_shown(
+    service: SqlService,
+    place: str,
+    text: str,
+) -> None:
+    texts = ["name", "amount", "share", "currency", "customers"]
+    columns = [*((name, "text") for name in texts), ("year", "numeric")]
+    row = ("Ash Bistro", "1,234.50", "12.5", "SEK", "60", "2026")
+    tools = QuestionTools(service, [record(columns, row)])
+
+    assert read(answer(place), tools).message == answer(text)
+
+
+@pytest.mark.parametrize(
+    ("place", "first", "second", "text"),
+    [
+        ("share", "312.5", "1000", "31.3%"),
+        ("share", "313.5", "1000", "31.4%"),
+        ("share", "312.4", "1000", "31.2%"),
+        ("share", "999.5", "1000", "100.0%"),
+        ("change", "1000", "687.5", "-31.3%"),
+        ("change", "1000", "999.5", "-0.1%"),
+        ("change", "1000", "999.6", "0.0%"),
+    ],
+)
+def test_a_percentage_is_rounded_as_postgresql_does(
+    service: SqlService,
+    place: str,
+    first: str,
+    second: str,
+    text: str,
+) -> None:
+    columns = [("first", "numeric"), ("second", "numeric")]
+    tools = QuestionTools(service, [record(columns, (first, second))])
+
+    filled = read(answer(f"{{{place} 1.1.first 1.1.second}}"), tools)
+
+    assert filled.message == answer(f"{text} [1]")
+
+
 def test_each_number_is_followed_to_its_query_row_and_column(
     tools: QuestionTools,
 ) -> None:
@@ -890,6 +942,11 @@ def test_texts_like_those_of_the_real_model_are_accepted(
         ("{sum 1.1.revenue 1.1.revenue euros}", "there twice"),
         ("{sum 7.total 7.1.total euros}", "there twice"),
         ("{sum 2.1.amount 2.3.amount currency}", "different units, NOK and SEK"),
+        ("{sum 2.1.amount 7.total currency}", "column currency, and there is none in"),
+        (
+            "{difference 7.1.total 2.1.amount currency}",
+            "the unit is the column currency, and there is none in query 7.",
+        ),
         ("{sum 1.1.name 1.1.revenue euros}", "is not a number"),
         ("{1.1.revenue million euros}", "a unit is short"),
         (f"{{1.1.revenue {'x' * 31}}}", "a unit is short"),

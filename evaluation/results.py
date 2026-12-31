@@ -1,6 +1,6 @@
 from enum import StrEnum
 from itertools import pairwise
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, override
 lazy from datetime import datetime
 lazy from pathlib import Path
 
@@ -30,6 +30,9 @@ class Job(NamedTuple):
     question: str
     method: Method
     run: int
+
+    def __str__(self) -> str:
+        return f"{self.question}, {self.method}, run {self.run}"
 
 
 type Ended = Literal["answer", "question", "no_answer", "stopped"]
@@ -75,6 +78,10 @@ class Run(Model):
 class ResultsFile(SavedFile[Run]):
     def __init__(self, path: Path) -> None:
         super().__init__(path, Run)
+
+    @override
+    def name_of(self, one: Run) -> str:
+        return str(one.job)
 
     def finished(self, setup: Setup) -> set[Job]:
         runs = self.saved()

@@ -9,6 +9,8 @@ lazy from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from sql_agent.whole_lines import add_lines
+
 
 class NoRoomError(Exception):
     pass
@@ -100,8 +102,12 @@ class Ledger:
             )
         return None
 
-    def settle(self, run: str, case: str, usd: float) -> None:
-        self.write(run, case, "finished", usd)
+    def settle(self, run: str, case: str, usd: float) -> SpendingFileError | None:
+        try:
+            self.write(run, case, "finished", usd)
+        except SpendingFileError as error:
+            return error
+        return None
 
     def spent(self) -> dict[str, float]:
         amounts: dict[str, list[float]] = {}
@@ -152,12 +158,9 @@ class Ledger:
             usd=usd,
             user=self.daily.user if self.daily else None,
         )
-        earlier = self.read()
-        start = b"\n" if earlier and not earlier.endswith(b"\n") else b""
-        line = entry.model_dump_json(exclude_none=True).encode()
+        line = f"{entry.model_dump_json(exclude_none=True)}\n"
         try:
-            with self.path.open("ab") as file:
-                file.write(start + line + b"\n")
+            add_lines(self.path, line.encode())
         except OSError as error:
             reason = f"{self.path} cannot be written: {error.strerror}."
             raise SpendingFileError(reason) from None

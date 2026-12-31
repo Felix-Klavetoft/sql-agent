@@ -3,6 +3,7 @@ import os
 import signal
 import sys
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from threading import main_thread
 from typing import NamedTuple
@@ -19,6 +20,7 @@ from sql_agent.command import (
     MAX_QUESTION_CHARACTERS,
     cost,
     main,
+    open_ledger,
 )
 from sql_agent.handover import Answer, Filled
 from sql_agent.places import Doubt
@@ -29,6 +31,7 @@ from sql_agent.screen import screen
 from sql_agent.spending import Entry, Ledger
 from sql_agent.sql_service import create_app
 from sql_agent.usage_log import QuestionLine
+from tests.full_disk import full_disk
 from tests.test_agent import (
     ANSWER,
     BAD_QUERY,
@@ -179,6 +182,32 @@ def test_a_list_that_cannot_be_made_stops_the_command(
     assert stop.endswith(". Name another list with --spending.")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such rights")
+@pytest.mark.parametrize("was_there", [False, True])
+def test_only_the_owner_can_read_the_list_of_what_has_been_spent(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    was_there: bool,
+) -> None:
+    folder = tmp_path / ".sql-agent"
+    path = folder / "spending.jsonl"
+    if was_there:
+        folder.mkdir()
+        path.write_text("\n")
+        folder.chmod(0o755)
+        path.chmod(0o644)
+    monkeypatch.setattr("sql_agent.command.OWN_LEDGER", path)
+
+    open_ledger(None, 5)
+
+    assert (folder.stat().st_mode & 0o777, path.stat().st_mode & 0o777) == (
+        0o700,
+        0o600,
+    )
+    assert path.read_text() == "\n" * was_there
+
+
 @pytest.mark.parametrize("service", ["localhost:8000", "127.0.0.1:8000", "http://"])
 def test_an_address_without_http_says_how_to_write_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -327,6 +356,59 @@ def test_an_answer_is_saved_only_when_the_user_names_a_file(
     assert second.asked().outcome == Filled(NO_ANSWER)
 
 
+@pytest.mark.parametrize(
+    ("mode", "encoding", "reason"),
+    [
+        (None, None, "it is closed."),
+        ("r", "utf-8", "Bad file descriptor."),
+        ("w", "ascii", "it is in ascii."),
+    ],
+    ids=["closed", "broken", "other letters"],
+)
+def test_an_answer_that_cannot_be_printed_is_saved_and_goes_to_the_errors(
+    terminal: Terminal,
+    tmp_path: Path,
+    mode: str | None,
+    encoding: str,
+    reason: str,
+) -> None:
+    path, printed = tmp_path / "answers.jsonl", tmp_path / "printed"
+    printed.touch()
+    output = None
+    if mode:
+        handle = os.open(printed, os.O_RDONLY if mode == "r" else os.O_WRONLY)
+        output = os.fdopen(handle, "w", encoding=encoding)
+    terminal.monkeypatch.setattr(sys, "stdout", output)
+    message = Answer(answer="Sm\u00f8rrebr\u00f8d.", assumptions=())
+
+    with pytest.raises(SystemExit) as stop:
+        terminal.ask(GOOD_QUERY, say(message), options=(f"--save={path}",))
+
+    text = str(stop.value.code)
+    assert text.startswith(f"The answer cannot be written to the output: {reason}\n\n")
+    assert "Sm\u00f8rrebr\u00f8d." in text
+    assert len(read_answers(path)) == 1
+
+
+def test_an_answer_that_cannot_be_saved_is_shown_and_leaves_no_half_line(
+    terminal: Terminal,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "answers.jsonl"
+    path.write_text("\n" * 2000)
+
+    with full_disk() as leave_room:
+        last = replace(say(ANSWER), wait=lambda: leave_room(path, 20))
+        with pytest.raises(SystemExit) as stop:
+            terminal.ask(GOOD_QUERY, last, options=(f"--save={path}",))
+
+    message = f"The answer is not saved. {path} cannot be written: "
+    assert str(stop.value.code).startswith(message)
+    assert "There are 60 customers [1]." in capsys.readouterr().out
+    assert path.read_text() == "\n" * 2000
+
+
 def test_an_answer_gets_its_own_line_after_one_without_a_line_break(
     terminal: Terminal,
     tmp_path: Path,
@@ -349,6 +431,24 @@ def test_nothing_is_asked_when_the_answer_cannot_be_saved(
     with pytest.raises(SystemExit, match="cannot be written"):
         terminal.ask(options=(f"--save={tmp_path / 'missing' / 'answers.jsonl'}",))
 
+    assert terminal.events() == []
+
+
+@pytest.mark.parametrize("name", ["spending", "symbolic", "hard", "x/../spending"])
+def test_an_answer_is_never_saved_in_the_spending_list(
+    terminal: Terminal,
+    tmp_path: Path,
+    name: str,
+) -> None:
+    (tmp_path / "x").mkdir()
+    (tmp_path / "symbolic.jsonl").symlink_to(terminal.spending)
+    (tmp_path / "hard.jsonl").hardlink_to(terminal.spending)
+    path = f"{tmp_path}/{name}.jsonl"
+
+    with pytest.raises(SystemExit) as stop:
+        terminal.ask(options=(f"--save={path}",))
+
+    assert stop.value.code == f"{path} is also the spending list. Name another file."
     assert terminal.events() == []
 
 
@@ -389,6 +489,42 @@ def test_a_reader_that_closes_early_ends_the_command_quietly(
         terminal.ask(GOOD_QUERY, say(message))
 
     assert terminal.events() == ["started", "finished"]
+
+
+def test_an_answer_whose_cost_does_not_fit_in_the_list_is_shown_and_saved(
+    terminal: Terminal,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    spending = terminal.spending
+    spending.write_text("\n" * 2000)
+    path = spending.with_name("answers.jsonl")
+
+    with full_disk() as leave_room:
+        last = replace(say(ANSWER), wait=lambda: leave_room(spending, 20))
+        terminal.ask(GOOD_QUERY, last, options=(f"--save={path}",))
+
+    shown = capsys.readouterr().out
+    assert "There are 60 customers [1]." in shown
+    assert f"not in the list of what has been spent. {spending} cannot be" in shown
+    assert "The list has $1.00 in its place. Spent so far: $0.0000 of $5.00." in shown
+    assert Ledger(spending, "question", 5).totals() == (0, 1)
+    assert len(read_answers(path)) == 1
+
+
+def test_an_answer_is_shown_when_another_program_breaks_the_list(
+    terminal: Terminal,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def leave_half_a_line() -> None:
+        with terminal.spending.open("ab") as file:
+            file.write(b'{"run": "a", "ti')
+
+    terminal.ask(GOOD_QUERY, replace(say(ANSWER), wait=leave_half_a_line))
+
+    shown = capsys.readouterr().out
+    assert "There are 60 customers [1]." in shown
+    assert f"{terminal.spending} is not a list of what has been spent. Line 2" in shown
+    assert "not in the list" not in shown
 
 
 def test_the_dollar_of_a_question_without_a_known_cost_is_named_once(

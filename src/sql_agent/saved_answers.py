@@ -1,4 +1,3 @@
-import os
 from typing import Annotated, Literal
 lazy from datetime import datetime
 lazy from pathlib import Path
@@ -9,7 +8,7 @@ from sql_agent.agent import Asked, Stopped
 from sql_agent.handover import Answer, Filled, NoAnswer, QuestionBack
 from sql_agent.query_record import QueryRecord
 from sql_agent.service_client import ServiceError
-from sql_agent.usage_log import open_for_the_owner
+from sql_agent.whole_lines import add_lines
 lazy from sql_agent.places import Cell, Doubt
 
 
@@ -100,17 +99,10 @@ class SavedAnswer(Saved):
 
 def add_text(path: Path, text: str) -> None:
     try:
-        with os.fdopen(open_for_the_owner(path), "a", encoding="utf-8") as file:
-            if ends_inside_a_line(path) and text:
-                file.write("\n")
-            file.write(text)
+        add_lines(path, text.encode())
     except OSError as error:
         message = f"{path} cannot be written: {error.strerror}."
         raise SavedAnswersError(message) from None
-
-
-def ends_inside_a_line(path: Path) -> bool:
-    return path.is_file() and not (path.read_bytes() or b"\n").endswith(b"\n")
 
 
 def read_answers(path: Path) -> list[SavedAnswer]:

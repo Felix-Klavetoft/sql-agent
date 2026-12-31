@@ -34,7 +34,7 @@ The check of a text has three parts:
 | --- | --- |
 | `{1.3.revenue euros}` | The value in query 1, row 3, column `revenue`, with the decimals that the record has, and the unit |
 | `{1.3.amount currency}` | The same, with the unit from the text column `currency` in the same row |
-| `{1.3.name}` | A name, another text or a date, with at most 60 characters |
+| `{1.3.name}` | A name, another text or a date, with at most 60 characters. A unit after it is shown too, such as when a query gives an amount as text. When the unit is the value's own column, it is shown only after a value that gets a mark, so `{1.1.currency currency}` is `SEK` |
 | `{1.3.year}` | A year, or the number of a quarter, month, week or day, as it is in the record. It needs no unit. The query shows what the number is, such as `extract(year FROM ordered_on) AS y` or `extract(year FROM min(ordered_on))`, and otherwise the column's name does |
 | `{1.total euros}` | A value that is the same in every row of query 1 |
 | `{sum 1.1.revenue 1.2.revenue euros}` | The values added up |
@@ -42,7 +42,7 @@ The check of a text has three parts:
 | `{share 1.1.revenue 1.total}` | The share in percent, with one decimal. The last value is the whole, and the ones before it are added up |
 | `{change 1.1.revenue 1.2.revenue}` | The change in percent from the first value to the second, with one decimal |
 
-The command calculates with exact numbers and rounds only the percentages, so a very small share is shown as `0.0%`. An average that the query does not round is shown with every decimal in the record.
+The command calculates with exact numbers and rounds only the percentages. A percentage exactly halfway between two decimals is rounded away from zero, as PostgreSQL's `round` does with `numeric`, so 31.25 is shown as `31.3%` and -31.25 as `-31.3%`. A very small share is shown as `0.0%`. An average that the query does not round is shown with every decimal in the record.
 
 Each value with a digit in it gets a mark, such as `5,249.87 euros [3]`, apart from [most dates, periods and names](#what-has-no-mark). The mark is `[3, cut result]` when the SQL service cut the result. A list below the text says where each value is from:
 
@@ -78,7 +78,7 @@ The agent gets the reason, such as `{1.9.revenue euros}: you got 3 rows from que
 - A calculation from a result that is cut, by the SQL service or by the limits of `run_query`. A single value can still be shown.
 - A share of a whole that is not above zero, and a change from a value that is not above zero.
 - A unit that the agent writes itself and that has more than 30 characters or a number in it. A unit from a text column is written as it is in the row, so it can have digits, such as `1,458 Apple juice 12 l`.
-- A sum or a difference of values with different units, when the unit is a column. There is no one unit to write after the number.
+- A sum or a difference of values with different units, when the unit is a column. There is no one unit to write after the number. The same holds when only some of the values have that column.
 - A calculation that uses the same value twice.
 - A text that has nothing in it when its places are filled in, such as `{}` alone.
 - A number outside a place, in digits or in English words, such as "60", "sixty", "half", "twice" or "tenfold". Fractions such as "a third", "one-fourth" and "one-quarter" are numbers too.
@@ -218,7 +218,10 @@ The command starts the program that is packed in the SDK, and never another `cla
 
 The whole list is read before anything is written to it. If a line in it is not a record of a cost, nothing is sent, the file stays as it was, and the command says which line it is and exits with 1.
 
+If the cost cannot be written after the question, such as on a full disk, the answer is still shown and saved. The last line then says `It is not in the list of what has been spent.`, with the reason, and the dollar stays in the list. Half a line that did not fit is taken away again. If another program has broken the list in the meantime, the last line says so in place of what has been spent.
+
 - The list is `~/.sql-agent/spending.jsonl` and the limit is $5 for everything in it. `--spending` names another file, which has to exist, and `--limit` sets another limit.
+- Only your own user can read the folder `~/.sql-agent` and the list. When other users have rights to them, the command takes those rights away. A file that `--spending` names keeps its rights.
 - The limits for one user read the same list. They count the questions whose last line is less than 24 hours old, with the dollar for a question that has not ended. With `--spending` they see only that file. [The evaluation](evaluation.md) has its own `--limit` and counts for no user.
 - The cost is the SDK's own estimate and not an invoice. [Trial 3](decisions.md#limits) says when it can be too low.
 

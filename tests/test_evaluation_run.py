@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sys
+from dataclasses import replace
 from threading import Barrier
 from typing import NamedTuple
 lazy from collections.abc import Callable, Sequence
@@ -32,8 +33,9 @@ from sql_agent.query_runner import (
 from sql_agent.question_tools import WORD_LIST
 from sql_agent.sample_data import generate
 from sql_agent.service_client import NoServiceError, ServiceError, SqlService
-from sql_agent.spending import Ledger, NoRoomError
+from sql_agent.spending import Ledger, NoRoomError, SpendingFileError
 from sql_agent.sql_service import create_app
+from tests.full_disk import full_disk
 from trials.agent_tools import FAKE_KEY, fake_model_access
 from trials.fake_model_api import Reply, ToolCall, serve_fake_model
 lazy from evaluation.results import Run
@@ -389,6 +391,49 @@ def test_the_message_counts_the_runs_that_were_paid_for_and_not_saved(
     assert 0 < spent < RESERVED_USD
     assert "Runs that were paid for and not saved: 2." in message
     assert f"${spent:.4f}" in message
+
+
+@pytest.mark.parametrize("job", [AGENT, SIMPLER], ids=["agent", "simpler method"])
+def test_a_run_whose_cost_does_not_fit_in_the_list_is_saved_and_the_last(
+    fake: Fake,
+    job: Job,
+) -> None:
+    spending = fake.ledger.path
+    spending.write_text("\n" * 9000)
+    jobs = [job._replace(run=run) for run in range(1, 9)]
+
+    with full_disk() as leave_room:
+        reply = replace(NO_ANSWER, wait=lambda: leave_room(spending, 20))
+        message = fake.fails(SpendingFileError, [reply], *jobs)
+
+    assert message.startswith(f"{spending} cannot be written: ")
+    assert "whose cost is not in the spending file: " in message
+    assert len(fake.results.saved()) == fake.ledger.totals().reserved < 8
+
+
+def test_a_run_that_does_not_fit_in_the_results_is_named_and_can_be_kept(
+    fake: Fake,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = fake.results.path
+    path.write_text("\n" * 9000)
+    jobs = [AGENT._replace(run=run) for run in range(1, 9)]
+
+    with full_disk() as leave_room:
+        reply = replace(NO_ANSWER, wait=lambda: leave_room(path, 20))
+        message = fake.fails(SavedFileError, [reply], *jobs)
+
+    assert message.startswith(f"{path} cannot be written: ")
+    assert path.read_text() == "\n" * 9000
+    told = capsys.readouterr().err.splitlines()
+    path.write_text("\n".join(told[1::2]))
+    kept = [run.job for run in fake.results.saved()]
+    assert told[::2] == [
+        f"{NEVER_ORDERED}, agent, run {job.run} is paid for and is not in {path}."
+        " Add this line to the file to keep it:"
+        for job in kept
+    ]
+    assert len(kept) == len(fake.ledger.last_entries()) < 8
 
 
 def test_reserved_dollars_are_named_apart_from_what_is_spent(fake: Fake) -> None:

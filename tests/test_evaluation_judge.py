@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import NamedTuple
 lazy from collections.abc import Callable, Iterable
@@ -36,7 +37,8 @@ from evaluation.results import Method, ResultsFile, Run, Setup
 from evaluation.saved_file import SavedFileError
 from evaluation.scoring import Ending
 from sql_agent.agent_program import DEFAULT_MODEL
-from sql_agent.spending import Ledger, NoRoomError
+from sql_agent.spending import Ledger, NoRoomError, SpendingFileError
+from tests.full_disk import full_disk
 from trials.agent_tools import FAKE_KEY, fake_model_access
 from trials.fake_model_api import Reply as ModelReply
 from trials.fake_model_api import serve_fake_model
@@ -280,6 +282,19 @@ def test_a_text_is_paid_for_once(fake: Fake) -> None:
 
     assert len(told) == len(api.model_requests) == 1
     assert len(fake.verdicts.saved()) == 2
+
+
+@on_macos_and_linux
+def test_a_verdict_whose_cost_does_not_fit_in_the_list_is_saved(fake: Fake) -> None:
+    spending = fake.ledger.path
+    spending.write_text("\n" * 9000)
+
+    with full_disk() as leave_room:
+        reply = replace(says(Ruling.RIGHT), wait=lambda: leave_room(spending, 20))
+        with pytest.raises(SpendingFileError, match="cannot be written"):
+            fake.read([reply], best(TIE))
+
+    assert [each.ruling for each in fake.verdicts.saved()] == ["right"]
 
 
 @on_macos_and_linux

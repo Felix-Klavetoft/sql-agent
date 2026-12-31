@@ -13,6 +13,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions
 
 from sql_agent.agent_program import limited_options, program_folder, run_program
 from sql_agent.spending import Ledger, NoRoomError
+from sql_agent.whole_lines import add_lines
 from trials.agent_tools import fake_model_access
 from trials.fake_model_api import Reply, ToolCall, serve_fake_model
 from trials.query_rules import VIEWS
@@ -199,8 +200,9 @@ class Trial:
                 run_program(question.text, options, root, self.seconds),
             )
         seconds = time.monotonic() - start
+        unlisted = None
         if program.final_usd is not None:
-            self.ledger.settle(run, question.name, program.final_usd)
+            unlisted = self.ledger.settle(run, question.name, program.final_usd)
         models = (program.end.model_usage if program.end else None) or {}
         replies = {
             message.message_id
@@ -228,8 +230,23 @@ class Trial:
             queries=tools.queries,
             answer=program.text.replace(self.access[KEY_VARIABLE], "[key]"),
         )
-        with self.answers.open("a", encoding="utf-8") as file:
-            file.write(json.dumps(asdict(answer)) + "\n")
+        problems: list[str] = []
+        if unlisted:
+            problems.append(
+                f"{unlisted} The cost of {question.name} is not in the list, so"
+                f" ${QUESTION_LIMIT_USD:.2f} stays reserved for it.",
+            )
+        line = f"{json.dumps(asdict(answer))}\n"
+        try:
+            add_lines(self.answers, line.encode())
+        except OSError as error:
+            problems.append(
+                f"{self.answers} cannot be written: {error.strerror}. The answer to"
+                f" {question.name} is paid for and is not in it. Add this line to the"
+                f" file to keep it:\n{line}",
+            )
+        if problems:
+            sys.exit("\n".join(["stopped, the rest is not asked", *problems]))
         return answer
 
 

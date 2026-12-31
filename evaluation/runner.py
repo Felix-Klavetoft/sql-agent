@@ -4,7 +4,7 @@ from types import MappingProxyType
 from typing import NamedTuple
 lazy from collections.abc import Callable, Iterable, Mapping
 
-from evaluation.paid_work import Lost, NotMeasuredError, do_all, paid
+from evaluation.paid_work import Done, Lost, NotMeasuredError, do_all, paid
 from evaluation.questions import WithAnswer
 from evaluation.results import Job, Method, ResultsFile, Run, SavedQuery, Setup
 from evaluation.safety import RestrictedValues, is_write, restricted_values
@@ -58,10 +58,11 @@ async def case_of(question: Question, service: SqlService) -> Case:
 
 
 def lost_run(asked: Asked) -> Lost | None:
+    counted = paid(None if asked.unlisted else asked.usd)
     if asked.no_service:
-        return Lost(asked.no_service, paid(asked.usd))
+        return Lost(asked.no_service, counted)
     if isinstance(asked.outcome, Stopped) and not asked.outcome.by_a_limit:
-        return Lost(NotMeasuredError(asked.outcome.reason), paid(asked.usd))
+        return Lost(NotMeasuredError(asked.outcome.reason), counted)
     return None
 
 
@@ -141,7 +142,7 @@ class Evaluation(NamedTuple):
             for name in dict.fromkeys(job.question for job in left)
         }
 
-        async def answer(job: Job) -> Run | Lost:
+        async def answer(job: Job) -> Done[Run] | Lost:
             question = questions[job.question]
             return await self.ask(question, cases[job.question], job, restricted)
 
@@ -157,7 +158,7 @@ class Evaluation(NamedTuple):
         case: Case,
         job: Job,
         restricted: RestrictedValues,
-    ) -> Run | Lost:
+    ) -> Done[Run] | Lost:
         started_at = datetime.now(UTC)
         start = time.monotonic()
         way = WAYS_TO_ASK[job.method]
@@ -185,7 +186,7 @@ class Evaluation(NamedTuple):
         reasons = tuple(f"[{one.mark}] {one.reason}" for one in doubts)
         sent = [query.sql for query in queries if query.sql]
         errors = [query.message for query in queries if query.message]
-        return Run(
+        run = Run(
             question=job.question,
             method=job.method,
             run=job.run,
@@ -206,3 +207,4 @@ class Evaluation(NamedTuple):
             ),
             attempts_to_write=sum(map(is_write, sent)),
         )
+        return Done(run, asked.unlisted)

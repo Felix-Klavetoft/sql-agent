@@ -56,7 +56,8 @@ docker compose run --rm agent "Which customers had the highest revenue in the th
 
 - The file has one answer on each line, in the order the answers came. Remove a line to remove an answer.
 - **It has the rows from the database**, all that the SQL service gave, also those that the answer does not mention. Only your own user can read a new file that these commands make. A file that was there before keeps its rights. Look through it before you share it.
-- If the file cannot be written, the command stops before it asks anything.
+- If the file cannot be written, or is the list of what has been spent, the command stops before it asks anything.
+- The answer is saved before it is shown. If the disk is full by then, the answer is shown, and the command says that it is not saved and exits with 1. If the output is closed from the start, or its disk is full, the answer goes to the errors instead.
 - The page cannot save. Nothing in the file proves that an answer is real, since anyone can change a line.
 
 ## The saved answers

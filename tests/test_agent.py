@@ -342,11 +342,17 @@ def test_a_reply_without_its_final_usage_leaves_the_cost_unknown(
 
 
 @pytest.mark.parametrize(
-    ("program", "reason"),
+    ("program", "reasons"),
     [
-        (None, "The SDK cannot find it."),
-        ("", "Failed to start Claude Code: [Errno 13] Permission denied"),
-        ("#!/bin/sh\nexit 3\n", "Command failed with exit code 3"),
+        (None, ["The SDK cannot find it."]),
+        ("", ["Failed to start Claude Code: [Errno 13] Permission denied"]),
+        (
+            "#!/bin/sh\nexit 3\n",
+            [
+                "Command failed with exit code 3",
+                "Cannot write to terminated process (exit code: 3)",
+            ],
+        ),
     ],
     ids=["missing", "not a program", "ends at once"],
 )
@@ -355,7 +361,7 @@ def test_a_program_that_cannot_start_gives_the_reason_and_costs_nothing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     program: str | None,
-    reason: str,
+    reasons: list[str],
 ) -> None:
     path = tmp_path / "program"
     if program is not None:
@@ -367,8 +373,8 @@ def test_a_program_that_cannot_start_gives_the_reason_and_costs_nothing(
     asked, api = fake.ask(say(ANSWER))
 
     assert isinstance(asked.outcome, Stopped)
-    start = f"The agent's program cannot start. {reason}"
-    assert asked.outcome.reason.startswith(start)
+    starts = tuple(f"The agent's program cannot start. {one}" for one in reasons)
+    assert asked.outcome.reason.startswith(starts)
     assert "\n" not in asked.outcome.reason
     assert api.model_requests == []
     assert fake.ledger.spent() == {"question": 0}

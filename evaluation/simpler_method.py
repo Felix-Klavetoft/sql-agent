@@ -156,7 +156,6 @@ async def ask_simply(
         message = handed_over(HANDOVER, second)
     known = [cost for cost in costs if cost is not None]
     usd = round(sum(known), 6) if len(known) == len(costs) else None
-    if usd is not None:
-        ledger.settle(run, model.name, usd)
+    unlisted = None if usd is None else ledger.settle(run, model.name, usd)
     outcome = message if isinstance(message, Stopped) else Filled(message)
-    return Asked(outcome, tools.attempts, usd, tools.no_service)
+    return Asked(outcome, tools.attempts, usd, tools.no_service, unlisted=unlisted)

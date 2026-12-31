@@ -157,8 +157,11 @@ def open_ledger(
 ) -> Ledger:
     if chosen is None:
         try:
-            OWN_LEDGER.parent.mkdir(exist_ok=True)
-            OWN_LEDGER.touch()
+            OWN_LEDGER.parent.mkdir(mode=0o700, exist_ok=True)
+            OWN_LEDGER.touch(mode=0o600)
+            for path, rights in ((OWN_LEDGER.parent, 0o700), (OWN_LEDGER, 0o600)):
+                if path.stat().st_mode & 0o077:
+                    path.chmod(rights)
         except OSError as error:
             sys.exit(
                 f"{error.filename} cannot be used: {error.strerror}."
@@ -210,17 +213,42 @@ def own_cost(usd: float | None) -> str:
 
 
 def cost(asked: Asked, ledger: Ledger) -> str:
-    already_named = RESERVED_USD if asked.usd is None else 0
-    return f"{own_cost(asked.usd)} {spent_so_far(ledger, already_named)}\n"
+    own = own_cost(asked.usd)
+    if asked.unlisted:
+        own += f" It is not in the list of what has been spent. {asked.unlisted}"
+    is_reserved = asked.usd is None or asked.unlisted
+    try:
+        spent = spent_so_far(ledger, RESERVED_USD if is_reserved else 0)
+    except SpendingFileError as error:
+        return f"{own} {error}\n"
+    if asked.unlisted:
+        own += f" The list has ${RESERVED_USD:.2f} in its place."
+    return f"{own} {spent}\n"
 
 
-def show(text: str) -> None:
+def show(text: str) -> str | None:
+    not_shown = "The answer cannot be written to the output"
+    if sys.stdout is None:
+        return f"{not_shown}: it is closed.\n\n{text}"
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
-    except BrokenPipeError:
+    except UnicodeEncodeError as error:
+        return f"{not_shown}: it is in {error.encoding}.\n\n{text}"
+    except OSError as error:
         with Path(os.devnull).open("w") as nowhere:
             os.dup2(nowhere.fileno(), sys.stdout.fileno())
+        if not isinstance(error, BrokenPipeError):
+            return f"{not_shown}: {error.strerror}.\n\n{text}"
+    return None
+
+
+def save(path: Path, answer: SavedAnswer) -> str | None:
+    try:
+        add_text(path, answer.as_line())
+    except SavedAnswersError as error:
+        return f"The answer is not saved. {error}"
+    return None
 
 
 def usage_line(
@@ -261,16 +289,21 @@ def main(*, scripted: bool = False) -> None:
         model=Model(given.model, model_access()),
         ledger=open_ledger(given.spending, given.limit),
     ).within_daily_limits()
+    if given.save and given.save.exists() and given.save.samefile(asking.ledger.path):
+        sys.exit(f"{given.save} is also the spending list. Name another file.")
     asked_at = datetime.now(UTC)
     try:
         if given.save:
             add_text(given.save, "")
         asked = asyncio.run(ask_and_log(given.question, asking))
-        show(f"{screen(asked, given.service)}\n{cost(asked, asking.ledger)}")
+        not_saved = None
         if given.save:
             model = None if scripted else given.model
-            saved = SavedAnswer.of(asked, given.question, asked_at, model)
-            add_text(given.save, saved.as_line())
+            answer = SavedAnswer.of(asked, given.question, asked_at, model)
+            not_saved = save(given.save, answer)
+        text = f"{screen(asked, given.service)}\n{cost(asked, asking.ledger)}"
+        if problems := [*filter(None, (not_saved, show(text)))]:
+            sys.exit("\n".join(problems))
     except (NotAskedError, UnwantedToolsError, SavedAnswersError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

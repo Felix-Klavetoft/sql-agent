@@ -10,6 +10,7 @@ import pytest
 from sql_agent.command import open_ledger
 from sql_agent.spending import DailyLimit, Entry, Ledger, NoRoomError, SpendingFileError
 from sql_agent.users import QUESTIONS_PER_DAY, USD_PER_DAY
+from tests.full_disk import full_disk
 
 EARLIER = (
     b'{"run": "a", "time": "2026-12-27T00:00:00+00:00", "purpose": "question",'
@@ -74,6 +75,25 @@ def test_two_runs_cannot_both_take_the_last_dollar(tmp_path: Path) -> None:
     assert sum(granted) < 2
     assert ledger.spent() == {"question": 0.5 + sum(granted)}
     assert path.read_bytes().startswith(EARLIER + b"\n")
+
+
+def test_a_cost_that_does_not_fit_on_the_disk_leaves_the_dollar_and_no_half_line(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "spending.jsonl"
+    path.touch()
+    ledger = Ledger(path, "question", limit_usd=5)
+    run = ledger.reserve("model", 1)
+    before = path.read_bytes()
+
+    with full_disk() as leave_room:
+        leave_room(path, 20)
+        problem = ledger.settle(run, "model", 0.25)
+
+    assert str(problem).startswith(f"{path} cannot be written: ")
+    assert path.read_bytes() == before
+    assert ledger.reserve("model", 1)
+    assert ledger.spent() == {"question": 2}
 
 
 def ledger_of(path: Path, user: str, questions: int = 2, usd: float = 2.5) -> Ledger:
